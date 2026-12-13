@@ -35,7 +35,7 @@ import kr.ai.cw.music.shared.navidrome.NavidromeResult
  * seek bar, previous/play-pause/next, shuffle/repeat toggles,
  * favorite, queue entry.
  *
- * TODO(phase 4): rotating LP (10 s/revolution with accel/decel),
+ * TODO(phase 5): rotating LP (10 s/revolution with accel/decel),
  * device switch, actual-quality display, download button, volume,
  * lyrics. Cover is static for now.
  */
@@ -43,6 +43,7 @@ import kr.ai.cw.music.shared.navidrome.NavidromeResult
 fun FullPlayerScreen(
     session: Session,
     playback: PlaybackController,
+    offlineMode: Boolean = false,
     onBack: () -> Unit,
     onOpenQueue: () -> Unit,
 ) {
@@ -71,7 +72,11 @@ fun FullPlayerScreen(
         }
 
         CoverImage(
-            coverUrl = session.coverUrl(track.coverArtId, sizePx = 800),
+            coverUrl = if (offlineMode) {
+                null
+            } else {
+                session.coverUrl(track.coverArtId, sizePx = 800)
+            },
             label = track.album ?: track.title,
             size = 300.dp,
             modifier = Modifier.padding(vertical = 24.dp),
@@ -183,6 +188,8 @@ fun FullPlayerScreen(
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             TextButton(
+                // Favorite editing is blocked offline (spec 4.3).
+                enabled = !offlineMode,
                 onClick = {
                     val target = !track.starred
                     scope.launch {
@@ -212,13 +219,14 @@ fun FullPlayerScreen(
 /**
  * Queue screen (spec 3.2 / UI-07 subset): current queue in order,
  * current track highlighted, tap jumps to that track.
- * TODO(phase 4): reorder, removal, multi-select, auto-selected
+ * TODO(phase 5): reorder, removal, multi-select, auto-selected
  * section distinction.
  */
 @Composable
 fun QueueScreen(
     session: Session,
     playback: PlaybackController,
+    offlineMode: Boolean = false,
     onBack: () -> Unit,
     onTrackMenu: (kr.ai.cw.music.shared.model.Track) -> TrackMenuActions,
 ) {
@@ -244,7 +252,7 @@ fun QueueScreen(
                     TrackRow(
                         track = track,
                         isCurrent = index == playback.currentIndex,
-                        coverUrl = session.coverUrl(track.coverArtId),
+                        coverUrl = if (offlineMode) null else session.coverUrl(track.coverArtId),
                         onClick = { playback.jumpTo(index) },
                         menuActions = onTrackMenu(track),
                     )

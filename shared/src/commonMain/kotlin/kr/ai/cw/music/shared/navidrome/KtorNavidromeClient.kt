@@ -22,6 +22,8 @@ import kr.ai.cw.music.shared.model.Artist
 import kr.ai.cw.music.shared.model.ArtistDetail
 import kr.ai.cw.music.shared.model.Credentials
 import kr.ai.cw.music.shared.model.MusicServer
+import kr.ai.cw.music.shared.model.Playlist
+import kr.ai.cw.music.shared.model.PlaylistDetail
 import kr.ai.cw.music.shared.model.SearchResults
 import kr.ai.cw.music.shared.model.ServerInfo
 import kr.ai.cw.music.shared.model.Starred
@@ -103,6 +105,19 @@ internal fun buildCoverArtUrl(
     return "${server.baseUrl.trimEnd('/')}/rest/getCoverArt.view?$query"
 }
 
+internal fun buildDownloadUrl(
+    server: MusicServer,
+    credentials: Credentials,
+    trackId: String,
+    salt: String,
+): String {
+    val params = linkedMapOf<String, String>()
+    params["id"] = trackId
+    params.putAll(authParameters(credentials, salt))
+    val query = params.entries.joinToString("&") { (k, v) -> "$k=${urlEncode(v)}" }
+    return "${server.baseUrl.trimEnd('/')}/rest/download.view?$query"
+}
+
 /**
  * Parses the Subsonic envelope. On success returns the inner
  * `subsonic-response` object; on failure a [NavidromeResult.Failure].
@@ -155,6 +170,9 @@ private fun JsonObject.int(key: String): Int? =
 private fun JsonObject.long(key: String): Long? =
     this[key]?.jsonPrimitive?.longOrNull
         ?: this[key]?.jsonPrimitive?.intOrNull?.toLong()
+
+private fun JsonObject.bool(key: String): Boolean? =
+    this[key]?.jsonPrimitive?.booleanOrNull
 
 private fun JsonObject.array(key: String): JsonArray? =
     try {
@@ -318,6 +336,52 @@ internal fun parseStarredResponse(body: String): NavidromeResult<Starred> =
         }
     }
 
+internal fun parsePlaylist(obj: JsonObject): Playlist? {
+    val id = obj.str("id") ?: return null
+    val name = obj.str("name") ?: return null
+    return Playlist(
+        id = id,
+        name = name,
+        comment = obj.str("comment"),
+        owner = obj.str("owner"),
+        public = obj.bool("public") ?: false,
+        songCount = obj.int("songCount"),
+        durationSeconds = obj.long("duration"),
+        coverArtId = obj.str("coverArt"),
+        created = obj.str("created"),
+        changed = obj.str("changed"),
+    )
+}
+
+internal fun parsePlaylistsResponse(body: String): NavidromeResult<List<Playlist>> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> NavidromeResult.Success(
+            envelope.value["playlists"]?.jsonObject?.array("playlist")
+                ?.objects()?.mapNotNull(::parsePlaylist) ?: emptyList(),
+        )
+    }
+
+internal fun parsePlaylistDetailResponse(body: String): NavidromeResult<PlaylistDetail> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> {
+            val obj = envelope.value["playlist"]?.jsonObject
+            val playlist = obj?.let(::parsePlaylist)
+            if (obj == null || playlist == null) {
+                NavidromeResult.Failure("서버 응답 형식이 올바르지 않습니다.")
+            } else {
+                NavidromeResult.Success(
+                    PlaylistDetail(
+                        playlist = playlist,
+                        tracks = obj.array("entry")?.objects()
+                            ?.mapNotNull(::parseTrack) ?: emptyList(),
+                    ),
+                )
+            }
+        }
+    }
+
 internal fun parseOkResponse(body: String): NavidromeResult<Unit> =
     when (val envelope = parseEnvelope(body)) {
         is NavidromeResult.Failure -> envelope
@@ -332,7 +396,7 @@ class KtorNavidromeClient(
         server: MusicServer,
         credentials: Credentials,
         method: String,
-        extra: Map<String, String> = emptyMap(),
+        extra: List<Pair<String, String>> = emptyList(),
     ): NavidromeResult<String> {
         val url = "${server.baseUrl.trimEnd('/')}/rest/$method.view"
         return try {
@@ -359,13 +423,22 @@ class KtorNavidromeClient(
         server: MusicServer,
         credentials: Credentials,
         method: String,
-        extra: Map<String, String> = emptyMap(),
+        extra: List<Pair<String, String>> = emptyList(),
         parse: (String) -> NavidromeResult<T>,
     ): NavidromeResult<T> =
         when (val body = request(server, credentials, method, extra)) {
             is NavidromeResult.Failure -> body
             is NavidromeResult.Success -> parse(body.value)
         }
+
+    private suspend fun <T> call(
+        server: MusicServer,
+        credentials: Credentials,
+        method: String,
+        extra: Map<String, String>,
+        parse: (String) -> NavidromeResult<T>,
+    ): NavidromeResult<T> =
+        call(server, credentials, method, extra.entries.map { it.key to it.value }, parse)
 
     override suspend fun ping(
         server: MusicServer,
@@ -449,6 +522,68 @@ class KtorNavidromeClient(
         extra = mapOf("id" to trackId),
         parse = ::parseOkResponse,
     )
+
+    override suspend fun getPlaylists(
+        server: MusicServer,
+        credentials: Credentials,
+    ): NavidromeResult<List<Playlist>> =
+        call(server, credentials, "getPlaylists", parse = ::parsePlaylistsResponse)
+
+    override suspend fun getPlaylist(
+        server: MusicServer,
+        credentials: Credentials,
+        playlistId: String,
+    ): NavidromeResult<PlaylistDetail> = call(
+        server, credentials, "getPlaylist",
+        extra = mapOf("id" to playlistId),
+        parse = ::parsePlaylistDetailResponse,
+    )
+
+    override suspend fun createPlaylist(
+        server: MusicServer,
+        credentials: Credentials,
+        name: String,
+        songIds: List<String>,
+    ): NavidromeResult<PlaylistDetail> = call(
+        server, credentials, "createPlaylist",
+        extra = listOf("name" to name) + songIds.map { "songId" to it },
+        parse = ::parsePlaylistDetailResponse,
+    )
+
+    override suspend fun updatePlaylist(
+        server: MusicServer,
+        credentials: Credentials,
+        playlistId: String,
+        name: String?,
+        comment: String?,
+        public: Boolean?,
+        songIdsToAdd: List<String>,
+        songIndexesToRemove: List<Int>,
+    ): NavidromeResult<Unit> {
+        val extra = mutableListOf("playlistId" to playlistId)
+        if (name != null) extra += "name" to name
+        if (comment != null) extra += "comment" to comment
+        if (public != null) extra += "public" to public.toString()
+        songIdsToAdd.forEach { extra += "songIdToAdd" to it }
+        songIndexesToRemove.forEach { extra += "songIndexToRemove" to it.toString() }
+        return call(server, credentials, "updatePlaylist", extra = extra, parse = ::parseOkResponse)
+    }
+
+    override suspend fun deletePlaylist(
+        server: MusicServer,
+        credentials: Credentials,
+        playlistId: String,
+    ): NavidromeResult<Unit> = call(
+        server, credentials, "deletePlaylist",
+        extra = mapOf("id" to playlistId),
+        parse = ::parseOkResponse,
+    )
+
+    override fun downloadUrl(
+        server: MusicServer,
+        credentials: Credentials,
+        trackId: String,
+    ): String = buildDownloadUrl(server, credentials, trackId, randomSalt())
 
     override fun streamUrl(
         server: MusicServer,

@@ -163,18 +163,27 @@ fun ArtistRow(artist: Artist, coverUrl: String?, onClick: () -> Unit) {
     }
 }
 
-/** Queue actions from the track overflow menu (spec 3.2, UI-11 subset). */
+/**
+ * Track overflow menu actions (spec 3.2 / UI-11 subset).
+ * [onAddToPlaylist] / [onToggleDownload] null hides the item
+ * (e.g. offline mode blocks playlist edits, spec 4.3).
+ */
 class TrackMenuActions(
     val onPlayNow: () -> Unit,
     val onPlayNext: () -> Unit,
     val onPlayLast: () -> Unit,
+    val onAddToPlaylist: (() -> Unit)? = null,
+    val isDownloaded: Boolean = false,
+    val onToggleDownload: (() -> Unit)? = null,
+    val onRemoveFromPlaylist: (() -> Unit)? = null,
 )
 
 /**
  * Track row (spec UI-05 shape: title + duration, artist · album).
  * [onToggleStar] null hides the heart; [menuActions] null hides ⋮.
- * TODO(phase 4): full UI-11 bottom panel (playlist add, rating,
- * download, artist/album jump, share, details).
+ * Downloaded tracks show a ⬇ marker (spec 4.1).
+ * TODO(phase 5): full UI-11 bottom panel (rating, artist/album
+ * jump, share, details).
  */
 @Composable
 fun TrackRow(
@@ -184,6 +193,7 @@ fun TrackRow(
     onClick: () -> Unit,
     onToggleStar: (() -> Unit)? = null,
     menuActions: TrackMenuActions? = null,
+    isDownloaded: Boolean = false,
 ) {
     Row(
         modifier = Modifier
@@ -229,6 +239,14 @@ fun TrackRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        if (isDownloaded) {
+            Text(
+                text = "⬇",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
         if (onToggleStar != null) {
             Text(
@@ -280,6 +298,41 @@ fun TrackRow(
                             menuActions.onPlayLast()
                         },
                     )
+                    menuActions.onAddToPlaylist?.let { addToPlaylist ->
+                        DropdownMenuItem(
+                            text = { Text("플레이리스트에 추가") },
+                            onClick = {
+                                expanded = false
+                                addToPlaylist()
+                            },
+                        )
+                    }
+                    menuActions.onToggleDownload?.let { toggleDownload ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (menuActions.isDownloaded) {
+                                        "다운로드 삭제"
+                                    } else {
+                                        "다운로드"
+                                    },
+                                )
+                            },
+                            onClick = {
+                                expanded = false
+                                toggleDownload()
+                            },
+                        )
+                    }
+                    menuActions.onRemoveFromPlaylist?.let { remove ->
+                        DropdownMenuItem(
+                            text = { Text("플레이리스트에서 제거") },
+                            onClick = {
+                                expanded = false
+                                remove()
+                            },
+                        )
+                    }
                 }
             }
         }

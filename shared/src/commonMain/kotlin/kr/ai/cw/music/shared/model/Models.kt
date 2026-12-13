@@ -2,7 +2,7 @@ package kr.ai.cw.music.shared.model
 
 /** Which kind of music server an account belongs to (spec section 2). */
 enum class ServerKind {
-    /** CW Music: fixed address, address field hidden in the UI. */
+    /** cw Music: fixed address, address field hidden in the UI. */
     CW_MUSIC,
 
     /** Any other Navidrome server: user enters name and address. */
@@ -21,7 +21,7 @@ data class MusicServer(
 ) {
     companion object {
         const val CW_MUSIC_BASE_URL: String = "https://music.cw.ai.kr"
-        const val CW_MUSIC_NAME: String = "CW Music"
+        const val CW_MUSIC_NAME: String = "cw Music"
 
         fun cwMusic(): MusicServer =
             MusicServer(name = CW_MUSIC_NAME, baseUrl = CW_MUSIC_BASE_URL, kind = ServerKind.CW_MUSIC)
@@ -128,4 +128,24 @@ data class Starred(
     val artists: List<Artist> = emptyList(),
     val albums: List<Album> = emptyList(),
     val tracks: List<Track> = emptyList(),
+)
+
+/** Playlist summary (`getPlaylists`, spec section 7 / UI-09). */
+data class Playlist(
+    val id: String,
+    val name: String,
+    val comment: String? = null,
+    val owner: String? = null,
+    val public: Boolean = false,
+    val songCount: Int? = null,
+    val durationSeconds: Long? = null,
+    val coverArtId: String? = null,
+    val created: String? = null,
+    val changed: String? = null,
+)
+
+/** Playlist with its entries in server order (`getPlaylist`). */
+data class PlaylistDetail(
+    val playlist: Playlist,
+    val tracks: List<Track>,
 )

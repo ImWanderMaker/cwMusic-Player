@@ -136,8 +136,8 @@ fun LoginScreen(
 
         ServerKindRow(
             selected = kind == ServerKind.CW_MUSIC,
-            title = "CW Music",
-            subtitle = MusicServer.CW_MUSIC_BASE_URL,
+            title = "cw Music",
+            subtitle = null,
             onClick = { kind = ServerKind.CW_MUSIC },
         )
         ServerKindRow(
@@ -238,7 +238,7 @@ fun LoginScreen(
 private fun ServerKindRow(
     selected: Boolean,
     title: String,
-    subtitle: String,
+    subtitle: String?,
     onClick: () -> Unit,
 ) {
     Row(
@@ -251,7 +251,9 @@ private fun ServerKindRow(
         RadioButton(selected = selected, onClick = onClick)
         Column {
             Text(text = title, style = MaterialTheme.typography.titleMedium)
-            Text(text = subtitle, style = MaterialTheme.typography.bodySmall)
+            if (subtitle != null) {
+                Text(text = subtitle, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

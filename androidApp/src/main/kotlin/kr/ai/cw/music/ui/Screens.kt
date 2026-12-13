@@ -1,6 +1,7 @@
 package kr.ai.cw.music.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -239,6 +240,7 @@ fun LibraryScreen(
 fun SearchScreen(
     session: Session,
     currentTrackId: String?,
+    isDownloaded: (Track) -> Boolean = { false },
     onArtistClick: (Artist) -> Unit,
     onAlbumClick: (Album) -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
@@ -307,6 +309,7 @@ fun SearchScreen(
                                     coverUrl = session.coverUrl(track.coverArtId),
                                     onClick = { onPlayTracks(results.tracks, index) },
                                     menuActions = onTrackMenu(track),
+                                    isDownloaded = isDownloaded(track),
                                 )
                             }
                         }
@@ -322,9 +325,11 @@ fun AlbumDetailScreen(
     session: Session,
     album: Album,
     currentTrackId: String?,
+    isDownloaded: (Track) -> Boolean = { false },
     onBack: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
     onTrackMenu: (Track) -> TrackMenuActions,
+    onDownloadAll: (List<Track>) -> Unit = {},
 ) {
     var state by remember(session, album.id) {
         mutableStateOf<LoadState<AlbumDetail>>(LoadState.Loading)
@@ -356,6 +361,18 @@ fun AlbumDetailScreen(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Button(
+                        onClick = { onPlayTracks(detail.tracks, 0) },
+                        enabled = detail.tracks.isNotEmpty(),
+                    ) { Text("전체 재생") }
+                    TextButton(
+                        onClick = { onDownloadAll(detail.tracks) },
+                        enabled = detail.tracks.isNotEmpty(),
+                    ) { Text("앨범 다운로드") }
+                }
                 if (detail.tracks.isEmpty()) {
                     MessageBox("곡이 없습니다.")
                 } else {
@@ -367,6 +384,7 @@ fun AlbumDetailScreen(
                                 coverUrl = session.coverUrl(track.coverArtId),
                                 onClick = { onPlayTracks(detail.tracks, index) },
                                 menuActions = onTrackMenu(track),
+                                isDownloaded = isDownloaded(track),
                                 onToggleStar = {
                                     scope.launch {
                                         val target = !track.starred
@@ -438,7 +456,7 @@ fun ArtistDetailScreen(
     }
 }
 
-/** Playlist / download tabs are empty states in phase 2. */
+/** Generic empty state (kept for later tabs). */
 @Composable
 fun EmptyTabScreen(title: String, message: String) {
     Column(modifier = Modifier.fillMaxSize()) {

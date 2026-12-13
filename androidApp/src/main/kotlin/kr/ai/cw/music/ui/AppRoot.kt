@@ -33,10 +33,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kr.ai.cw.music.data.AccountStore
+import kr.ai.cw.music.data.DownloadManager
 import kr.ai.cw.music.data.SavedAccount
+import kr.ai.cw.music.data.SettingsStore
 import kr.ai.cw.music.playback.PlaybackController
 import kr.ai.cw.music.shared.model.Album
 import kr.ai.cw.music.shared.model.Artist
+import kr.ai.cw.music.shared.model.Playlist
 import kr.ai.cw.music.shared.model.Track
 import kr.ai.cw.music.shared.navidrome.createNavidromeClient
 
@@ -52,6 +55,7 @@ private enum class Tab(val label: String) {
 private sealed interface Detail {
     data class AlbumDetail(val album: Album) : Detail
     data class ArtistDetail(val artist: Artist) : Detail
+    data class PlaylistDetail(val playlist: Playlist) : Detail
 }
 
 /**
@@ -65,6 +69,8 @@ private sealed interface Detail {
 fun AppRoot() {
     val context = LocalContext.current
     val accountStore = remember { AccountStore(context) }
+    val settingsStore = remember { SettingsStore(context) }
+    val downloadManager = remember { DownloadManager(context) }
     val client = remember { createNavidromeClient() }
     val playback = remember { PlaybackController(context) }
     DisposableEffect(client, playback) {
@@ -79,6 +85,12 @@ fun AppRoot() {
     var detailStack by remember { mutableStateOf<List<Detail>>(emptyList()) }
     var showPlayer by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    // Manual offline mode persists across relaunch (spec 4.3).
+    var offlineMode by remember { mutableStateOf(settingsStore.offlineMode) }
+    var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var playlistRefresh by remember { mutableStateOf(0) }
 
     // Android 13+ media-notification permission, asked on first play.
     val notificationPermission = rememberLauncherForActivityResult(
@@ -118,45 +130,157 @@ fun AppRoot() {
         )
     }
 
+    // Local file first when downloaded (spec section 4); offline
+    // never falls back to the network (spec 4.3).
     fun streamUrl(track: Track): String =
-        client.streamUrl(session.server, session.credentials, track.id)
+        downloadManager.localUri(session.server, track.id)
+            ?: client.streamUrl(session.server, session.credentials, track.id)
 
-    fun coverUrl(track: Track): String? = session.coverUrl(track.coverArtId)
+    fun coverUrl(track: Track): String? =
+        if (offlineMode) null else session.coverUrl(track.coverArtId)
 
     fun playTracks(tracks: List<Track>, startIndex: Int) {
         ensureNotificationPermission()
-        playback.playQueue(tracks, startIndex, ::streamUrl, ::coverUrl)
+        if (offlineMode) {
+            val downloaded = tracks.filter {
+                downloadManager.isDownloaded(session.server, it.id)
+            }
+            if (downloaded.isEmpty()) {
+                statusMessage = "오프라인 모드에서는 다운로드한 곡만 재생할 수 있습니다."
+                return
+            }
+            val startTrack = tracks.getOrNull(startIndex)
+            val start = downloaded.indexOfFirst { it.id == startTrack?.id }
+                .takeIf { it >= 0 } ?: 0
+            playback.playQueue(downloaded, start, ::streamUrl, ::coverUrl)
+        } else {
+            playback.playQueue(tracks, startIndex, ::streamUrl, ::coverUrl)
+        }
     }
 
-    fun trackMenu(track: Track): TrackMenuActions = TrackMenuActions(
-        onPlayNow = {
-            ensureNotificationPermission()
-            playback.playNow(track, ::streamUrl, ::coverUrl)
-        },
-        onPlayNext = {
-            ensureNotificationPermission()
-            playback.playNext(track, ::streamUrl, ::coverUrl)
-        },
-        onPlayLast = {
-            ensureNotificationPermission()
-            playback.playLast(track, ::streamUrl, ::coverUrl)
-        },
-    )
+    fun downloadTracks(tracks: List<Track>) {
+        if (offlineMode) {
+            statusMessage = "오프라인 모드에서는 다운로드할 수 없습니다."
+            return
+        }
+        val pending = tracks.filterNot {
+            downloadManager.isDownloaded(session.server, it.id)
+        }
+        if (pending.isEmpty()) {
+            statusMessage = "이미 다운로드한 곡입니다."
+            return
+        }
+        downloadManager.enqueue(session.server, pending) { track ->
+            client.downloadUrl(session.server, session.credentials, track.id)
+        }
+        statusMessage = "${pending.size}곡 다운로드를 시작했습니다."
+    }
 
-    BackHandler(enabled = showQueue || showPlayer || detailStack.isNotEmpty()) {
+    fun trackMenu(
+        track: Track,
+        onRemoveFromPlaylist: (() -> Unit)? = null,
+    ): TrackMenuActions {
+        val downloaded = downloadManager.isDownloaded(session.server, track.id)
+        return TrackMenuActions(
+            onPlayNow = {
+                ensureNotificationPermission()
+                if (offlineMode && !downloaded) {
+                    statusMessage =
+                        "오프라인 모드에서는 다운로드한 곡만 재생할 수 있습니다."
+                } else {
+                    playback.playNow(track, ::streamUrl, ::coverUrl)
+                }
+            },
+            onPlayNext = {
+                ensureNotificationPermission()
+                if (offlineMode && !downloaded) {
+                    statusMessage =
+                        "오프라인 모드에서는 다운로드한 곡만 재생할 수 있습니다."
+                } else {
+                    playback.playNext(track, ::streamUrl, ::coverUrl)
+                }
+            },
+            onPlayLast = {
+                ensureNotificationPermission()
+                if (offlineMode && !downloaded) {
+                    statusMessage =
+                        "오프라인 모드에서는 다운로드한 곡만 재생할 수 있습니다."
+                } else {
+                    playback.playLast(track, ::streamUrl, ::coverUrl)
+                }
+            },
+            // Playlist editing is blocked offline (spec 4.3).
+            onAddToPlaylist = if (offlineMode) {
+                null
+            } else {
+                { addToPlaylistTrack = track }
+            },
+            isDownloaded = downloaded,
+            onToggleDownload = {
+                if (downloaded) {
+                    downloadManager.delete(session.server, track.id)
+                    statusMessage = "다운로드를 삭제했습니다."
+                } else {
+                    downloadTracks(listOf(track))
+                }
+            },
+            onRemoveFromPlaylist = onRemoveFromPlaylist,
+        )
+    }
+
+    BackHandler(
+        enabled = showQueue || showPlayer || showSettings ||
+            detailStack.isNotEmpty(),
+    ) {
         when {
             showQueue -> showQueue = false
             showPlayer -> showPlayer = false
+            showSettings -> showSettings = false
             detailStack.isNotEmpty() -> detailStack = detailStack.dropLast(1)
         }
+    }
+
+    addToPlaylistTrack?.let { track ->
+        AddToPlaylistDialog(
+            session = session,
+            track = track,
+            onDismiss = { addToPlaylistTrack = null },
+            onDone = { message ->
+                addToPlaylistTrack = null
+                statusMessage = message
+                playlistRefresh++
+            },
+        )
+    }
+
+    if (showSettings) {
+        SettingsScreen(
+            session = session,
+            offlineMode = offlineMode,
+            onOfflineModeChange = { enabled ->
+                offlineMode = enabled
+                settingsStore.offlineMode = enabled
+                detailStack = emptyList()
+            },
+            onLogout = {
+                playback.stop()
+                accountStore.clear()
+                account = null
+                showSettings = false
+                detailStack = emptyList()
+            },
+            onBack = { showSettings = false },
+        )
+        return
     }
 
     if (showQueue) {
         QueueScreen(
             session = session,
             playback = playback,
+            offlineMode = offlineMode,
             onBack = { showQueue = false },
-            onTrackMenu = ::trackMenu,
+            onTrackMenu = { track -> trackMenu(track) },
         )
         return
     }
@@ -164,6 +288,7 @@ fun AppRoot() {
         FullPlayerScreen(
             session = session,
             playback = playback,
+            offlineMode = offlineMode,
             onBack = { showPlayer = false },
             onOpenQueue = { showQueue = true },
         )
@@ -192,25 +317,43 @@ fun AppRoot() {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                // Logout = account deletion from this device (spec 9.8).
-                // Server/account management panel is a later phase.
-                TextButton(
-                    onClick = {
-                        playback.stop()
-                        accountStore.clear()
-                        account = null
-                        detailStack = emptyList()
-                    },
-                ) {
-                    Text("로그아웃")
+                if (offlineMode) {
+                    Text(
+                        text = "오프라인",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
+                }
+                // Settings entry (spec 9.1); logout lives there now.
+                TextButton(onClick = { showSettings = true }) {
+                    Text("⚙ 설정")
                 }
             }
         },
         bottomBar = {
             Column {
+                statusMessage?.let { message ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { statusMessage = null }) {
+                            Text("닫기")
+                        }
+                    }
+                }
                 MiniPlayer(
                     session = session,
                     playback = playback,
+                    offlineMode = offlineMode,
                     onOpenPlayer = { showPlayer = true },
                 )
                 NavigationBar {
@@ -221,7 +364,7 @@ fun AppRoot() {
                                 tab = item
                                 detailStack = emptyList()
                             },
-                            // TODO(phase 4): proper icons; text labels
+                            // TODO(phase 5): proper icons; text labels
                             // keep us free of a new icon dependency.
                             icon = { Text(item.label) },
                             label = { Text(item.label) },
@@ -241,9 +384,27 @@ fun AppRoot() {
                     session = session,
                     album = detail.album,
                     currentTrackId = playback.currentTrack?.id,
+                    isDownloaded = { track ->
+                        downloadManager.isDownloaded(session.server, track.id)
+                    },
                     onBack = { detailStack = detailStack.dropLast(1) },
                     onPlayTracks = ::playTracks,
-                    onTrackMenu = ::trackMenu,
+                    onTrackMenu = { track -> trackMenu(track) },
+                    onDownloadAll = ::downloadTracks,
+                )
+                is Detail.PlaylistDetail -> PlaylistDetailScreen(
+                    session = session,
+                    playlist = detail.playlist,
+                    currentTrackId = playback.currentTrack?.id,
+                    isDownloaded = { track ->
+                        downloadManager.isDownloaded(session.server, track.id)
+                    },
+                    onBack = { detailStack = detailStack.dropLast(1) },
+                    onPlayTracks = ::playTracks,
+                    onTrackMenu = { track, _, remove ->
+                        trackMenu(track, onRemoveFromPlaylist = remove)
+                    },
+                    onDownloadAll = ::downloadTracks,
                 )
                 is Detail.ArtistDetail -> ArtistDetailScreen(
                     session = session,
@@ -253,16 +414,30 @@ fun AppRoot() {
                         detailStack = detailStack + Detail.AlbumDetail(album)
                     },
                 )
-                null -> when (tab) {
-                    Tab.HOME -> HomeScreen(
+                null -> when {
+                    // Offline: downloaded only, no network screens are
+                    // composed at all (spec 4.3).
+                    offlineMode && tab != Tab.DOWNLOADS -> OfflineLibraryScreen(
+                        session = session,
+                        downloads = downloadManager,
+                        title = tab.label,
+                        searchable = tab == Tab.SEARCH,
+                        currentTrackId = playback.currentTrack?.id,
+                        onPlayTracks = ::playTracks,
+                        onTrackMenu = { track -> trackMenu(track) },
+                    )
+                    tab == Tab.HOME -> HomeScreen(
                         session = session,
                         onAlbumClick = { album ->
                             detailStack = listOf(Detail.AlbumDetail(album))
                         },
                     )
-                    Tab.SEARCH -> SearchScreen(
+                    tab == Tab.SEARCH -> SearchScreen(
                         session = session,
                         currentTrackId = playback.currentTrack?.id,
+                        isDownloaded = { track ->
+                            downloadManager.isDownloaded(session.server, track.id)
+                        },
                         onArtistClick = { artist ->
                             detailStack = listOf(Detail.ArtistDetail(artist))
                         },
@@ -270,9 +445,9 @@ fun AppRoot() {
                             detailStack = listOf(Detail.AlbumDetail(album))
                         },
                         onPlayTracks = ::playTracks,
-                        onTrackMenu = ::trackMenu,
+                        onTrackMenu = { track -> trackMenu(track) },
                     )
-                    Tab.LIBRARY -> LibraryScreen(
+                    tab == Tab.LIBRARY -> LibraryScreen(
                         session = session,
                         onArtistClick = { artist ->
                             detailStack = listOf(Detail.ArtistDetail(artist))
@@ -281,13 +456,20 @@ fun AppRoot() {
                             detailStack = listOf(Detail.AlbumDetail(album))
                         },
                     )
-                    Tab.PLAYLISTS -> EmptyTabScreen(
-                        title = "플레이리스트",
-                        message = "플레이리스트는 다음 단계에서 연결됩니다.",
+                    tab == Tab.PLAYLISTS -> PlaylistsScreen(
+                        session = session,
+                        refreshKey = playlistRefresh,
+                        onPlaylistClick = { playlist ->
+                            detailStack = listOf(Detail.PlaylistDetail(playlist))
+                        },
                     )
-                    Tab.DOWNLOADS -> EmptyTabScreen(
-                        title = "다운로드",
-                        message = "다운로드는 다음 단계에서 연결됩니다.",
+                    else -> DownloadsScreen(
+                        session = session,
+                        downloads = downloadManager,
+                        offlineMode = offlineMode,
+                        currentTrackId = playback.currentTrack?.id,
+                        onPlayTracks = ::playTracks,
+                        onTrackMenu = { track -> trackMenu(track) },
                     )
                 }
             }
@@ -304,6 +486,7 @@ fun AppRoot() {
 private fun MiniPlayer(
     session: Session,
     playback: PlaybackController,
+    offlineMode: Boolean,
     onOpenPlayer: () -> Unit,
 ) {
     val track = playback.currentTrack ?: return
@@ -323,7 +506,7 @@ private fun MiniPlayer(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CoverImage(
-                coverUrl = session.coverUrl(track.coverArtId),
+                coverUrl = if (offlineMode) null else session.coverUrl(track.coverArtId),
                 label = track.album ?: track.title,
             )
             Column(

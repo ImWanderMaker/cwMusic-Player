@@ -165,3 +165,52 @@ class NavidromeParsingTest {
         assertEquals("a-b_c.d~e", urlEncode("a-b_c.d~e"))
     }
 }
+
+class NavidromePlaylistTest {
+
+    @Test
+    fun parsePlaylistsAndDetailOrder() {
+        val listBody = """
+            {"subsonic-response":{"status":"ok","playlists":{"playlist":[
+              {"id":"p1","name":"Mine","owner":"user","public":false,
+               "songCount":2,"duration":400,"coverArt":"pl-p1"},
+              {"id":"p2","name":"Shared","owner":"other","public":true,"songCount":0}
+            ]}}}
+        """.trimIndent()
+        val list = assertIs<NavidromeResult.Success<*>>(parsePlaylistsResponse(listBody))
+        val playlists = list.value as List<*>
+        assertEquals(2, playlists.size)
+        val first = playlists[0] as kr.ai.cw.music.shared.model.Playlist
+        assertEquals("Mine", first.name)
+        assertFalse(first.public)
+        assertEquals(2, first.songCount)
+
+        val detailBody = """
+            {"subsonic-response":{"status":"ok","playlist":{
+              "id":"p1","name":"Mine","songCount":2,
+              "entry":[
+                {"id":"s2","title":"Second added first"},
+                {"id":"s1","title":"First added second"},
+                {"id":"s2","title":"Second added first"}
+              ]}}}
+        """.trimIndent()
+        val detail = assertIs<NavidromeResult.Success<*>>(
+            parsePlaylistDetailResponse(detailBody),
+        ).value as kr.ai.cw.music.shared.model.PlaylistDetail
+        // Server order and duplicate entries are preserved (spec 8.2).
+        assertEquals(listOf("s2", "s1", "s2"), detail.tracks.map { it.id })
+    }
+
+    @Test
+    fun downloadUrlIsOriginalAndHasNoPassword() {
+        val server = kr.ai.cw.music.shared.model.MusicServer.cwMusic()
+        val url = buildDownloadUrl(
+            server, Credentials("user", "secret-password"),
+            trackId = "song/1", salt = "testsalt",
+        )
+        assertTrue(url.startsWith("https://music.cw.ai.kr/rest/download.view?"))
+        assertTrue(url.contains("id=song%2F1"))
+        assertFalse(url.contains("secret-password"))
+        assertFalse(url.contains("maxBitRate"))
+    }
+}

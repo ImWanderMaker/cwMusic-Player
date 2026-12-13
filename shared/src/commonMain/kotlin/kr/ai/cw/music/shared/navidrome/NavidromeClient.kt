@@ -7,6 +7,8 @@ import kr.ai.cw.music.shared.model.Artist
 import kr.ai.cw.music.shared.model.ArtistDetail
 import kr.ai.cw.music.shared.model.Credentials
 import kr.ai.cw.music.shared.model.MusicServer
+import kr.ai.cw.music.shared.model.Playlist
+import kr.ai.cw.music.shared.model.PlaylistDetail
 import kr.ai.cw.music.shared.model.SearchResults
 import kr.ai.cw.music.shared.model.ServerInfo
 import kr.ai.cw.music.shared.model.Starred
@@ -27,8 +29,8 @@ sealed interface NavidromeResult<out T> {
  *
  * `ping` doubles as login validation: it only succeeds with valid
  * credentials. Phase 2 adds library browsing, search, favorites and
- * stream URL building (Player spec section 8.2). Playlist editing,
- * downloads and sharing arrive in later phases.
+ * stream URL building (Player spec section 8.2). Phase 4 adds
+ * playlist editing and original-file download URLs.
  */
 interface NavidromeClient {
     suspend fun ping(server: MusicServer, credentials: Credentials): NavidromeResult<ServerInfo>
@@ -90,6 +92,58 @@ interface NavidromeClient {
         credentials: Credentials,
         trackId: String,
         maxBitRateKbps: Int? = null,
+    ): String
+
+    suspend fun getPlaylists(
+        server: MusicServer,
+        credentials: Credentials,
+    ): NavidromeResult<List<Playlist>>
+
+    suspend fun getPlaylist(
+        server: MusicServer,
+        credentials: Credentials,
+        playlistId: String,
+    ): NavidromeResult<PlaylistDetail>
+
+    /** Creates a playlist, optionally seeded with [songIds] in order. */
+    suspend fun createPlaylist(
+        server: MusicServer,
+        credentials: Credentials,
+        name: String,
+        songIds: List<String> = emptyList(),
+    ): NavidromeResult<PlaylistDetail>
+
+    /**
+     * Updates only the fields given (Player spec 8.2): null fields are
+     * not sent. [songIndexesToRemove] are 0-based positions in the
+     * playlist as last fetched, not song ids.
+     */
+    suspend fun updatePlaylist(
+        server: MusicServer,
+        credentials: Credentials,
+        playlistId: String,
+        name: String? = null,
+        comment: String? = null,
+        public: Boolean? = null,
+        songIdsToAdd: List<String> = emptyList(),
+        songIndexesToRemove: List<Int> = emptyList(),
+    ): NavidromeResult<Unit>
+
+    suspend fun deletePlaylist(
+        server: MusicServer,
+        credentials: Credentials,
+        playlistId: String,
+    ): NavidromeResult<Unit>
+
+    /**
+     * Original-file download URL (`download.view`, spec section 4.1:
+     * no transcoding, tags/embedded art preserved). Same no-logging
+     * rule as [streamUrl].
+     */
+    fun downloadUrl(
+        server: MusicServer,
+        credentials: Credentials,
+        trackId: String,
     ): String
 
     /** Cover art URL; same no-logging rule as [streamUrl]. */
