@@ -71,6 +71,13 @@ interface NavidromeClient {
         songCount: Int = 50,
     ): NavidromeResult<SearchResults>
 
+    /** One track by id (`getSong`); used to resolve Auto/search items. */
+    suspend fun getSong(
+        server: MusicServer,
+        credentials: Credentials,
+        trackId: String,
+    ): NavidromeResult<Track>
+
     suspend fun getStarred(
         server: MusicServer,
         credentials: Credentials,

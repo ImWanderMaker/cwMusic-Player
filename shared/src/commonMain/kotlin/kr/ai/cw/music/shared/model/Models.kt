@@ -80,7 +80,55 @@ data class Track(
     val coverArtId: String? = null,
     val starred: Boolean = false,
     val rating: Int? = null,
+    /** OpenSubsonic ReplayGain values in dB; null when server has none. */
+    val replayGainTrackDb: Double? = null,
+    val replayGainAlbumDb: Double? = null,
+    val replayGainTrackPeak: Double? = null,
+    val replayGainAlbumPeak: Double? = null,
 )
+
+/** ReplayGain mode (spec section 3.1): automatic is the default. */
+enum class ReplayGainMode { AUTO, TRACK, ALBUM, OFF }
+
+/**
+ * Gain in dB to apply for [track], or null for no adjustment
+ * (spec 3.1: no ReplayGain info means original volume, file is
+ * never modified). AUTO uses album gain for album-sequential
+ * playback and track gain otherwise, falling back to whichever
+ * value the server provided.
+ */
+fun selectReplayGainDb(
+    track: Track,
+    mode: ReplayGainMode,
+    albumSequential: Boolean,
+): Double? = when (mode) {
+    ReplayGainMode.OFF -> null
+    ReplayGainMode.TRACK -> track.replayGainTrackDb ?: track.replayGainAlbumDb
+    ReplayGainMode.ALBUM -> track.replayGainAlbumDb ?: track.replayGainTrackDb
+    ReplayGainMode.AUTO ->
+        if (albumSequential) {
+            track.replayGainAlbumDb ?: track.replayGainTrackDb
+        } else {
+            track.replayGainTrackDb ?: track.replayGainAlbumDb
+        }
+}
+
+/** Peak matching the gain [selectReplayGainDb] would pick, if any. */
+fun selectReplayGainPeak(
+    track: Track,
+    mode: ReplayGainMode,
+    albumSequential: Boolean,
+): Double? = when (mode) {
+    ReplayGainMode.OFF -> null
+    ReplayGainMode.TRACK -> track.replayGainTrackPeak ?: track.replayGainAlbumPeak
+    ReplayGainMode.ALBUM -> track.replayGainAlbumPeak ?: track.replayGainTrackPeak
+    ReplayGainMode.AUTO ->
+        if (albumSequential) {
+            track.replayGainAlbumPeak ?: track.replayGainTrackPeak
+        } else {
+            track.replayGainTrackPeak ?: track.replayGainAlbumPeak
+        }
+}
 
 /** Playback states from the Player spec section 8.3 (skeleton only). */
 enum class PlaybackState {

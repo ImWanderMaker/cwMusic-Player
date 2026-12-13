@@ -2,6 +2,7 @@ package kr.ai.cw.music.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -41,8 +42,9 @@ enum class RepeatMode { OFF, ALL, ONE }
  *
  * Shuffle is the player's shuffle (current track kept, following
  * order shuffled, original order restored when turned off).
- * TODO(phase 4): smart shuffle (spec 3.2), queue reorder/removal,
- * Gapless tuning, ReplayGain/EQ, playback-state restore after reboot.
+ * TODO: smart shuffle (spec 3.2), queue reorder/removal,
+ * Gapless tuning, playback-state restore after reboot.
+ * EQ/ReplayGain live in the service (AudioEffects, phase 6).
  */
 class PlaybackController(context: Context) {
 
@@ -143,7 +145,7 @@ class PlaybackController(context: Context) {
         // issued before connecting is still being applied.
         if (player.mediaItemCount == 0 && pendingActions.isNotEmpty()) return
         val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
-        queue = items.map { it.toTrack() }
+        queue = items.map { mediaItemToTrack(it) }
         currentIndex = if (items.isEmpty()) -1 else player.currentMediaItemIndex
         isPlaying = player.isPlaying
         shuffleEnabled = player.shuffleModeEnabled
@@ -173,7 +175,7 @@ class PlaybackController(context: Context) {
         val start = startIndex.coerceIn(0, tracks.lastIndex)
         queue = tracks
         currentIndex = start
-        val items = tracks.map { it.toMediaItem(streamUrl(it), coverUrl(it)) }
+        val items = tracks.map { trackToMediaItem(it, streamUrl(it), coverUrl(it)) }
         withController { player ->
             player.setMediaItems(items, start, 0L)
             player.prepare()
@@ -202,7 +204,7 @@ class PlaybackController(context: Context) {
         }
         val insertAt = (currentIndex + 1).coerceIn(0, queue.size)
         queue = queue.toMutableList().apply { add(insertAt, track) }
-        val item = track.toMediaItem(streamUrl(track), coverUrl(track))
+        val item = trackToMediaItem(track, streamUrl(track), coverUrl(track))
         withController { player -> player.addMediaItem(insertAt, item) }
     }
 
@@ -217,7 +219,7 @@ class PlaybackController(context: Context) {
             return
         }
         queue = queue + track
-        val item = track.toMediaItem(streamUrl(track), coverUrl(track))
+        val item = trackToMediaItem(track, streamUrl(track), coverUrl(track))
         withController { player -> player.addMediaItem(item) }
     }
 
@@ -312,6 +314,24 @@ class PlaybackController(context: Context) {
         durationMs = if (duration > 0L) duration else 0L
     }
 
+    /**
+     * Tells the service to re-read persisted EQ/ReplayGain settings
+     * and apply them to current playback immediately (spec 3.1).
+     * Settings are persisted by the caller before this call; the
+     * service also re-reads them on every track transition.
+     */
+    fun applyAudioSettings() {
+        try {
+            appContext.startService(
+                Intent(appContext, PlaybackService::class.java)
+                    .setAction(PlaybackService.ACTION_APPLY_AUDIO),
+            )
+        } catch (e: Exception) {
+            // Service not startable right now; settings still apply
+            // from the next track transition / service start.
+        }
+    }
+
     fun release() {
         controller?.removeListener(listener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -319,64 +339,89 @@ class PlaybackController(context: Context) {
         controllerFuture = null
         pendingActions.clear()
     }
+}
 
-    private fun Track.toMediaItem(streamUrl: String, coverUrl: String?): MediaItem {
-        val extras = Bundle().apply {
-            putString(KEY_ID, id)
-            putString(KEY_TITLE, title)
-            putString(KEY_ARTIST, artist)
-            putString(KEY_ALBUM, album)
-            putString(KEY_ALBUM_ID, albumId)
-            putLong(KEY_DURATION_SECONDS, durationSeconds ?: -1L)
-            putInt(KEY_TRACK_NUMBER, trackNumber ?: -1)
-            putString(KEY_COVER_ART_ID, coverArtId)
-            putBoolean(KEY_STARRED, starred)
-        }
-        val metadata = MediaMetadata.Builder()
-            .setTitle(title)
-            .setArtist(artist)
-            .setAlbumTitle(album)
-            .apply { coverUrl?.let { setArtworkUri(Uri.parse(it)) } }
-            .setExtras(extras)
-            .build()
-        return MediaItem.Builder()
-            .setMediaId(id)
-            .setUri(streamUrl)
-            .setMediaMetadata(metadata)
-            .build()
+/** Builds a playable item; extras carry the full track (incl. ReplayGain). */
+internal fun trackToMediaItem(
+track: Track,
+streamUrl: String,
+coverUrl: String?,
+): MediaItem {
+with(track) {
+    val extras = Bundle().apply {
+        putString(TrackExtras.KEY_ID, id)
+        putString(TrackExtras.KEY_TITLE, title)
+        putString(TrackExtras.KEY_ARTIST, artist)
+        putString(TrackExtras.KEY_ALBUM, album)
+        putString(TrackExtras.KEY_ALBUM_ID, albumId)
+        putLong(TrackExtras.KEY_DURATION_SECONDS, durationSeconds ?: -1L)
+        putInt(TrackExtras.KEY_TRACK_NUMBER, trackNumber ?: -1)
+        putString(TrackExtras.KEY_COVER_ART_ID, coverArtId)
+        putBoolean(TrackExtras.KEY_STARRED, starred)
+        putDouble(TrackExtras.KEY_RG_TRACK, replayGainTrackDb ?: Double.NaN)
+        putDouble(TrackExtras.KEY_RG_ALBUM, replayGainAlbumDb ?: Double.NaN)
+        putDouble(TrackExtras.KEY_RG_TRACK_PEAK, replayGainTrackPeak ?: Double.NaN)
+        putDouble(TrackExtras.KEY_RG_ALBUM_PEAK, replayGainAlbumPeak ?: Double.NaN)
     }
+    val metadata = MediaMetadata.Builder()
+        .setTitle(title)
+        .setArtist(artist)
+        .setAlbumTitle(album)
+        .apply { coverUrl?.let { setArtworkUri(Uri.parse(it)) } }
+        .setExtras(extras)
+        .build()
+    return MediaItem.Builder()
+        .setMediaId(id)
+        .setUri(streamUrl)
+        .setMediaMetadata(metadata)
+        .build()
+    }
+}
 
-    private fun MediaItem.toTrack(): Track {
-        val metadata = mediaMetadata
-        val extras = metadata.extras
-        val duration = extras?.getLong(KEY_DURATION_SECONDS, -1L) ?: -1L
-        val number = extras?.getInt(KEY_TRACK_NUMBER, -1) ?: -1
-        return Track(
-            id = extras?.getString(KEY_ID) ?: mediaId,
-            title = extras?.getString(KEY_TITLE)
-                ?: metadata.title?.toString()
-                ?: "",
-            artist = extras?.getString(KEY_ARTIST)
-                ?: metadata.artist?.toString(),
-            album = extras?.getString(KEY_ALBUM)
-                ?: metadata.albumTitle?.toString(),
-            albumId = extras?.getString(KEY_ALBUM_ID),
-            durationSeconds = if (duration >= 0L) duration else null,
-            trackNumber = if (number >= 0) number else null,
-            coverArtId = extras?.getString(KEY_COVER_ART_ID),
-            starred = extras?.getBoolean(KEY_STARRED, false) ?: false,
-        )
-    }
+/** Rebuilds a track from item extras (queue restore / effects). */
+internal fun mediaItemToTrack(item: MediaItem): Track {
+    val metadata = item.mediaMetadata
+    val extras = metadata.extras
+    val duration = extras?.getLong(TrackExtras.KEY_DURATION_SECONDS, -1L) ?: -1L
+    val number = extras?.getInt(TrackExtras.KEY_TRACK_NUMBER, -1) ?: -1
+    return Track(
+        id = extras?.getString(TrackExtras.KEY_ID) ?: item.mediaId,
+        title = extras?.getString(TrackExtras.KEY_TITLE)
+            ?: metadata.title?.toString()
+            ?: "",
+        artist = extras?.getString(TrackExtras.KEY_ARTIST)
+            ?: metadata.artist?.toString(),
+        album = extras?.getString(TrackExtras.KEY_ALBUM)
+            ?: metadata.albumTitle?.toString(),
+        albumId = extras?.getString(TrackExtras.KEY_ALBUM_ID),
+        durationSeconds = if (duration >= 0L) duration else null,
+        trackNumber = if (number >= 0) number else null,
+        coverArtId = extras?.getString(TrackExtras.KEY_COVER_ART_ID),
+        starred = extras?.getBoolean(TrackExtras.KEY_STARRED, false) ?: false,
+        replayGainTrackDb = extras?.getDouble(TrackExtras.KEY_RG_TRACK)
+            ?.takeUnless { it.isNaN() },
+        replayGainAlbumDb = extras?.getDouble(TrackExtras.KEY_RG_ALBUM)
+            ?.takeUnless { it.isNaN() },
+        replayGainTrackPeak = extras?.getDouble(TrackExtras.KEY_RG_TRACK_PEAK)
+            ?.takeUnless { it.isNaN() },
+        replayGainAlbumPeak = extras?.getDouble(TrackExtras.KEY_RG_ALBUM_PEAK)
+            ?.takeUnless { it.isNaN() },
+    )
+}
 
-    private companion object {
-        const val KEY_ID = "kr.ai.cw.music.ID"
-        const val KEY_TITLE = "kr.ai.cw.music.TITLE"
-        const val KEY_ARTIST = "kr.ai.cw.music.ARTIST"
-        const val KEY_ALBUM = "kr.ai.cw.music.ALBUM"
-        const val KEY_ALBUM_ID = "kr.ai.cw.music.ALBUM_ID"
-        const val KEY_DURATION_SECONDS = "kr.ai.cw.music.DURATION_SECONDS"
-        const val KEY_TRACK_NUMBER = "kr.ai.cw.music.TRACK_NUMBER"
-        const val KEY_COVER_ART_ID = "kr.ai.cw.music.COVER_ART_ID"
-        const val KEY_STARRED = "kr.ai.cw.music.STARRED"
-    }
+/** MediaMetadata extras keys carrying track fields through the session. */
+internal object TrackExtras {
+    const val KEY_ID = "kr.ai.cw.music.ID"
+    const val KEY_TITLE = "kr.ai.cw.music.TITLE"
+    const val KEY_ARTIST = "kr.ai.cw.music.ARTIST"
+    const val KEY_ALBUM = "kr.ai.cw.music.ALBUM"
+    const val KEY_ALBUM_ID = "kr.ai.cw.music.ALBUM_ID"
+    const val KEY_DURATION_SECONDS = "kr.ai.cw.music.DURATION_SECONDS"
+    const val KEY_TRACK_NUMBER = "kr.ai.cw.music.TRACK_NUMBER"
+    const val KEY_COVER_ART_ID = "kr.ai.cw.music.COVER_ART_ID"
+    const val KEY_STARRED = "kr.ai.cw.music.STARRED"
+    const val KEY_RG_TRACK = "kr.ai.cw.music.RG_TRACK_DB"
+    const val KEY_RG_ALBUM = "kr.ai.cw.music.RG_ALBUM_DB"
+    const val KEY_RG_TRACK_PEAK = "kr.ai.cw.music.RG_TRACK_PEAK"
+    const val KEY_RG_ALBUM_PEAK = "kr.ai.cw.music.RG_ALBUM_PEAK"
 }

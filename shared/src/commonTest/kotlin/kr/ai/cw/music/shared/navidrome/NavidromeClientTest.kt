@@ -252,4 +252,46 @@ class NavidromePlaylistTest {
         assertFalse(lyrics.synced)
         assertEquals(listOf("line one", "line two"), lyrics.lines.map { it.text })
     }
+
+    @Test
+    fun parseSongReplayGainAndSelection() {
+        val body = """
+            {"subsonic-response":{"status":"ok","song":{
+              "id":"s1","title":"Song","albumId":"a1",
+              "replayGain":{"trackGain":-6.5,"albumGain":-8.0,
+                "trackPeak":0.9,"albumPeak":0.95}}}}
+        """.trimIndent()
+        val track = assertIs<NavidromeResult.Success<*>>(
+            parseSongResponse(body),
+        ).value as kr.ai.cw.music.shared.model.Track
+        assertEquals(-6.5, track.replayGainTrackDb)
+        assertEquals(-8.0, track.replayGainAlbumDb)
+        val auto = kr.ai.cw.music.shared.model.ReplayGainMode.AUTO
+        // AUTO: album-sequential uses album gain, otherwise track.
+        assertEquals(
+            -8.0,
+            kr.ai.cw.music.shared.model.selectReplayGainDb(track, auto, true),
+        )
+        assertEquals(
+            -6.5,
+            kr.ai.cw.music.shared.model.selectReplayGainDb(track, auto, false),
+        )
+        assertEquals(
+            null,
+            kr.ai.cw.music.shared.model.selectReplayGainDb(
+                track,
+                kr.ai.cw.music.shared.model.ReplayGainMode.OFF,
+                true,
+            ),
+        )
+        // No ReplayGain info -> no adjustment (spec 3.1).
+        val plain = track.copy(
+            replayGainTrackDb = null,
+            replayGainAlbumDb = null,
+        )
+        assertEquals(
+            null,
+            kr.ai.cw.music.shared.model.selectReplayGainDb(plain, auto, true),
+        )
+    }
 }

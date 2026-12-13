@@ -18,6 +18,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,6 +33,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kr.ai.cw.music.data.AccentPreset
+import kr.ai.cw.music.data.AudioSettings
+import kr.ai.cw.music.data.EQ_BAND_FREQUENCIES_HZ
+import kr.ai.cw.music.data.EQ_BUILT_IN_PRESETS
+import kr.ai.cw.music.data.EQ_PRESET_CUSTOM
+import kr.ai.cw.music.data.UserEqPreset
+import kr.ai.cw.music.data.eqBandLabel
+import kr.ai.cw.music.shared.model.ReplayGainMode
 import kr.ai.cw.music.data.SavedAccount
 import kr.ai.cw.music.data.ThemeMode
 
@@ -43,6 +51,7 @@ private enum class SettingsCategory(
 ) {
     ACCOUNT("서버 및 계정", "계정 전환·추가·삭제", "서버 계정 로그인 전환 추가 삭제 로그아웃"),
     PLAYBACK("재생 · 음질", "스트리밍 음질", "재생 음질 스트리밍 비트레이트 원본"),
+    AUDIO("음향 효과", "EQ·ReplayGain", "음향 효과 EQ 이퀄라이저 프리셋 프리앰프 ReplayGain 리플레이게인 음량"),
     OFFLINE("다운로드 · 오프라인", "오프라인 모드", "다운로드 오프라인 모드"),
     THEME("화면 및 테마", "테마·강조색", "화면 테마 블랙 화이트 시스템 강조색 포인트 색상"),
     LYRICS("가사", "외부 가사 검색", "가사 외부 검색 동기"),
@@ -66,6 +75,11 @@ fun SettingsScreen(
     onAccentPresetChange: (AccentPreset) -> Unit,
     streamQualityKbps: Int,
     onStreamQualityChange: (Int) -> Unit,
+    audioSettings: AudioSettings,
+    onAudioSettingsChange: (AudioSettings) -> Unit,
+    userEqPresets: List<UserEqPreset>,
+    onSaveUserEqPreset: (UserEqPreset) -> Unit,
+    onDeleteUserEqPreset: (String) -> Unit,
     onSwitchAccount: (SavedAccount) -> Unit,
     onAddAccount: () -> Unit,
     onDeleteAccount: (SavedAccount) -> Unit,
@@ -143,6 +157,13 @@ fun SettingsScreen(
             SettingsCategory.PLAYBACK -> QualitySettings(
                 streamQualityKbps = streamQualityKbps,
                 onStreamQualityChange = onStreamQualityChange,
+            )
+            SettingsCategory.AUDIO -> AudioEffectSettings(
+                audioSettings = audioSettings,
+                onAudioSettingsChange = onAudioSettingsChange,
+                userEqPresets = userEqPresets,
+                onSaveUserEqPreset = onSaveUserEqPreset,
+                onDeleteUserEqPreset = onDeleteUserEqPreset,
             )
             SettingsCategory.OFFLINE -> OfflineSettings(
                 offlineMode = offlineMode,
@@ -450,5 +471,295 @@ private fun ThemeSettings(
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
+    }
+}
+
+/**
+ * Audio effects (spec 3.1, phase 6): own 10-band EQ (+/-12 dB,
+ * preamp, built-in + user presets) and ReplayGain mode. Changes
+ * persist and apply to current playback immediately via the
+ * caller. Output-device-specific presets are TODO.
+ */
+@Composable
+private fun AudioEffectSettings(
+    audioSettings: AudioSettings,
+    onAudioSettingsChange: (AudioSettings) -> Unit,
+    userEqPresets: List<UserEqPreset>,
+    onSaveUserEqPreset: (UserEqPreset) -> Unit,
+    onDeleteUserEqPreset: (String) -> Unit,
+) {
+    var showSavePreset by remember { mutableStateOf(false) }
+    var presetName by remember { mutableStateOf("") }
+    val eq = audioSettings.eq
+
+    if (showSavePreset) {
+        AlertDialog(
+            onDismissRequest = { showSavePreset = false },
+            title = { Text("프리셋 저장") },
+            text = {
+                OutlinedTextField(
+                    value = presetName,
+                    onValueChange = { presetName = it },
+                    label = { Text("프리셋 이름") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val name = presetName.trim()
+                        if (name.isNotEmpty()) {
+                            onSaveUserEqPreset(
+                                UserEqPreset(
+                                    name = name,
+                                    bandGainsDb = eq.bandGainsDb,
+                                    preampDb = eq.preampDb,
+                                ),
+                            )
+                            onAudioSettingsChange(
+                                audioSettings.copy(
+                                    eq = eq.copy(presetName = name),
+                                ),
+                            )
+                        }
+                        showSavePreset = false
+                        presetName = ""
+                    },
+                ) { Text("저장") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavePreset = false }) {
+                    Text("취소")
+                }
+            },
+        )
+    }
+
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "eq-title") { SectionTitle("이퀄라이저 (10밴드)") }
+        item(key = "eq-toggle") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "EQ 사용",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "기본 꺼짐. 밴드별 ±12dB, 클리핑 방지를 " +
+                            "적용합니다. 출력 기기별 자동 적용은 후속 단계입니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(
+                    checked = eq.enabled,
+                    onCheckedChange = { enabled ->
+                        onAudioSettingsChange(
+                            audioSettings.copy(eq = eq.copy(enabled = enabled)),
+                        )
+                    },
+                )
+            }
+        }
+        item(key = "eq-presets-title") { SectionTitle("프리셋") }
+        items(EQ_BUILT_IN_PRESETS, key = { "builtin-" + it.first }) { preset ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onAudioSettingsChange(
+                            audioSettings.copy(
+                                eq = eq.copy(
+                                    enabled = true,
+                                    bandGainsDb = preset.second,
+                                    presetName = preset.first,
+                                ),
+                            ),
+                        )
+                    }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = preset.first,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                if (eq.presetName == preset.first) {
+                    Text(
+                        text = "✓",
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+        items(userEqPresets, key = { "user-" + it.name }) { preset ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onAudioSettingsChange(
+                            audioSettings.copy(
+                                eq = eq.copy(
+                                    enabled = true,
+                                    bandGainsDb = preset.bandGainsDb,
+                                    preampDb = preset.preampDb,
+                                    presetName = preset.name,
+                                ),
+                            ),
+                        )
+                    }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = preset.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                if (eq.presetName == preset.name) {
+                    Text(
+                        text = "✓",
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                TextButton(onClick = { onDeleteUserEqPreset(preset.name) }) {
+                    Text("삭제")
+                }
+            }
+        }
+        item(key = "eq-save-preset") {
+            TextButton(
+                onClick = { showSavePreset = true },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) { Text("현재 설정을 프리셋으로 저장") }
+        }
+        item(key = "eq-bands-title") { SectionTitle("밴드 조절") }
+        items(
+            EQ_BAND_FREQUENCIES_HZ.indices.toList(),
+            key = { "band-$it" },
+        ) { index ->
+            val gain = eq.bandGainsDb.getOrNull(index) ?: 0f
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = eqBandLabel(EQ_BAND_FREQUENCIES_HZ[index]) + "Hz",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(0.22f),
+                )
+                Slider(
+                    value = gain,
+                    onValueChange = { value ->
+                        val bands = eq.bandGainsDb.toMutableList()
+                        while (bands.size <= index) bands.add(0f)
+                        bands[index] = value
+                        onAudioSettingsChange(
+                            audioSettings.copy(
+                                eq = eq.copy(
+                                    enabled = true,
+                                    bandGainsDb = bands,
+                                    presetName = EQ_PRESET_CUSTOM,
+                                ),
+                            ),
+                        )
+                    },
+                    valueRange = -12f..12f,
+                    modifier = Modifier.weight(0.58f),
+                )
+                Text(
+                    text = String.format("%+.0fdB", gain),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(0.2f),
+                )
+            }
+        }
+        item(key = "eq-preamp") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "프리앰프",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(0.22f),
+                )
+                Slider(
+                    value = eq.preampDb,
+                    onValueChange = { value ->
+                        onAudioSettingsChange(
+                            audioSettings.copy(
+                                eq = eq.copy(
+                                    enabled = true,
+                                    preampDb = value,
+                                    presetName = EQ_PRESET_CUSTOM,
+                                ),
+                            ),
+                        )
+                    },
+                    valueRange = -12f..12f,
+                    modifier = Modifier.weight(0.58f),
+                )
+                Text(
+                    text = String.format("%+.0fdB", eq.preampDb),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(0.2f),
+                )
+            }
+        }
+        item(key = "rg-title") { SectionTitle("ReplayGain") }
+        item(key = "rg-note") {
+            Text(
+                text = "자동이 기본입니다. 앨범 순차 재생은 앨범 단위, " +
+                    "그 외에는 트랙 단위로 음량을 맞춥니다. 정보가 " +
+                    "없으면 원래 음량으로 재생합니다.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        items(
+            listOf(
+                ReplayGainMode.AUTO to "자동",
+                ReplayGainMode.TRACK to "트랙",
+                ReplayGainMode.ALBUM to "앨범",
+                ReplayGainMode.OFF to "끄기",
+            ),
+            key = { "rg-" + it.first.name },
+        ) { option ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onAudioSettingsChange(
+                            audioSettings.copy(replayGainMode = option.first),
+                        )
+                    }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = audioSettings.replayGainMode == option.first,
+                    onClick = {
+                        onAudioSettingsChange(
+                            audioSettings.copy(replayGainMode = option.first),
+                        )
+                    },
+                )
+                Text(
+                    text = option.second,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
     }
 }

@@ -39,7 +39,9 @@ import kr.ai.cw.music.data.PendingScrobble
 import kr.ai.cw.music.data.ThemeMode
 import kr.ai.cw.music.data.DownloadManager
 import kr.ai.cw.music.data.SavedAccount
+import kr.ai.cw.music.data.AudioSettings
 import kr.ai.cw.music.data.SettingsStore
+import kr.ai.cw.music.data.UserEqPreset
 import kr.ai.cw.music.playback.PlaybackController
 import kr.ai.cw.music.shared.model.Album
 import kr.ai.cw.music.shared.model.Artist
@@ -124,6 +126,12 @@ private fun AppContent(
     var showAccountPanel by remember { mutableStateOf(false) }
     var streamQualityKbps by remember {
         mutableStateOf(settingsStore.streamQualityKbps)
+    }
+    var audioSettings by remember {
+        mutableStateOf(settingsStore.audioSettings)
+    }
+    var userEqPresets by remember {
+        mutableStateOf(settingsStore.userEqPresets())
     }
     var tab by remember { mutableStateOf(Tab.HOME) }
     var detailStack by remember { mutableStateOf<List<Detail>>(emptyList()) }
@@ -421,6 +429,22 @@ private fun AppContent(
             onStreamQualityChange = { kbps ->
                 streamQualityKbps = kbps
                 settingsStore.streamQualityKbps = kbps
+            },
+            audioSettings = audioSettings,
+            onAudioSettingsChange = { updated ->
+                audioSettings = updated
+                settingsStore.audioSettings = updated
+                // Apply EQ/ReplayGain to current playback now.
+                playback.applyAudioSettings()
+            },
+            userEqPresets = userEqPresets,
+            onSaveUserEqPreset = { preset ->
+                settingsStore.saveUserEqPreset(preset)
+                userEqPresets = settingsStore.userEqPresets()
+            },
+            onDeleteUserEqPreset = { name ->
+                settingsStore.deleteUserEqPreset(name)
+                userEqPresets = settingsStore.userEqPresets()
             },
             onSwitchAccount = { target ->
                 accountStore.setActive(target.id)

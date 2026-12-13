@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -176,6 +177,10 @@ private fun JsonObject.long(key: String): Long? =
 private fun JsonObject.bool(key: String): Boolean? =
     this[key]?.jsonPrimitive?.booleanOrNull
 
+private fun JsonObject.double(key: String): Double? =
+    this[key]?.jsonPrimitive?.doubleOrNull
+        ?: this[key]?.jsonPrimitive?.intOrNull?.toDouble()
+
 private fun JsonObject.array(key: String): JsonArray? =
     try {
         this[key]?.jsonArray
@@ -221,6 +226,11 @@ internal fun parseAlbum(obj: JsonObject): Album? {
 internal fun parseTrack(obj: JsonObject): Track? {
     val id = obj.str("id") ?: return null
     val title = obj.str("title") ?: return null
+    val replayGain = try {
+        obj["replayGain"]?.jsonObject
+    } catch (e: Exception) {
+        null
+    }
     return Track(
         id = id,
         title = title,
@@ -235,8 +245,27 @@ internal fun parseTrack(obj: JsonObject): Track? {
         // Subsonic reports `starred` as a timestamp when starred.
         starred = obj["starred"] != null,
         rating = obj.int("userRating"),
+        // OpenSubsonic ReplayGain object (spec 3.1); absent on
+        // servers/files without gain info -> no adjustment.
+        replayGainTrackDb = replayGain?.double("trackGain"),
+        replayGainAlbumDb = replayGain?.double("albumGain"),
+        replayGainTrackPeak = replayGain?.double("trackPeak"),
+        replayGainAlbumPeak = replayGain?.double("albumPeak"),
     )
 }
+
+internal fun parseSongResponse(body: String): NavidromeResult<Track> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> {
+            val track = envelope.value["song"]?.jsonObject?.let(::parseTrack)
+            if (track == null) {
+                NavidromeResult.Failure("서버 응답 형식이 올바르지 않습니다.")
+            } else {
+                NavidromeResult.Success(track)
+            }
+        }
+    }
 
 internal fun parseAlbumListResponse(body: String): NavidromeResult<List<Album>> =
     when (val envelope = parseEnvelope(body)) {
@@ -568,6 +597,16 @@ class KtorNavidromeClient(
             "songCount" to songCount.toString(),
         ),
         parse = ::parseSearchResponse,
+    )
+
+    override suspend fun getSong(
+        server: MusicServer,
+        credentials: Credentials,
+        trackId: String,
+    ): NavidromeResult<Track> = call(
+        server, credentials, "getSong",
+        extra = mapOf("id" to trackId),
+        parse = ::parseSongResponse,
     )
 
     override suspend fun getStarred(

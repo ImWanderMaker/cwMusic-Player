@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kr.ai.cw.music.shared.model.MusicServer
+import kr.ai.cw.music.shared.model.ReplayGainMode
 import kr.ai.cw.music.shared.model.Track
 import org.json.JSONArray
 import org.json.JSONObject
@@ -273,6 +274,10 @@ class DownloadManager(context: Context) {
                     obj.put("suffix", track.suffix ?: JSONObject.NULL)
                     obj.put("coverArtId", track.coverArtId ?: JSONObject.NULL)
                     obj.put("starred", track.starred)
+                    obj.put("rgTrack", track.replayGainTrackDb ?: JSONObject.NULL)
+                    obj.put("rgAlbum", track.replayGainAlbumDb ?: JSONObject.NULL)
+                    obj.put("rgTrackPeak", track.replayGainTrackPeak ?: JSONObject.NULL)
+                    obj.put("rgAlbumPeak", track.replayGainAlbumPeak ?: JSONObject.NULL)
                     array.put(obj)
                 }
                 val file = indexFile()
@@ -318,6 +323,10 @@ class DownloadManager(context: Context) {
                         suffix = optString("suffix"),
                         coverArtId = optString("coverArtId"),
                         starred = obj.optBoolean("starred"),
+                        replayGainTrackDb = if (obj.isNull("rgTrack")) null else obj.optDouble("rgTrack"),
+                        replayGainAlbumDb = if (obj.isNull("rgAlbum")) null else obj.optDouble("rgAlbum"),
+                        replayGainTrackPeak = if (obj.isNull("rgTrackPeak")) null else obj.optDouble("rgTrackPeak"),
+                        replayGainAlbumPeak = if (obj.isNull("rgAlbumPeak")) null else obj.optDouble("rgAlbumPeak"),
                     ),
                 )
             }.filter { it.serverKey.isNotEmpty() && it.track.id.isNotEmpty() }
@@ -413,6 +422,102 @@ class SettingsStore(context: Context) {
             prefs.edit().putInt(KEY_QUALITY, value).apply()
         }
 
+    /** EQ + ReplayGain settings (spec 3.1, phase 6). */
+    var audioSettings: AudioSettings
+        get() {
+            val bandsRaw = prefs.getString(KEY_EQ_BANDS, null)
+            val bands = try {
+                val array = JSONArray(bandsRaw ?: "[]")
+                List(EQ_BAND_COUNT) { index ->
+                    array.optDouble(index, 0.0).toFloat()
+                }
+            } catch (e: Exception) {
+                List(EQ_BAND_COUNT) { 0f }
+            }
+            val mode = try {
+                ReplayGainMode.valueOf(
+                    prefs.getString(KEY_REPLAY_GAIN, ReplayGainMode.AUTO.name)
+                        ?: ReplayGainMode.AUTO.name,
+                )
+            } catch (e: IllegalArgumentException) {
+                ReplayGainMode.AUTO
+            }
+            return AudioSettings(
+                eq = EqSettings(
+                    enabled = prefs.getBoolean(KEY_EQ_ENABLED, false),
+                    bandGainsDb = bands,
+                    preampDb = prefs.getFloat(KEY_EQ_PREAMP, 0f),
+                    presetName = prefs.getString(KEY_EQ_PRESET, EQ_PRESET_FLAT)
+                        ?: EQ_PRESET_FLAT,
+                ).normalized(),
+                replayGainMode = mode,
+            )
+        }
+        set(value) {
+            val eq = value.eq.normalized()
+            val array = JSONArray()
+            eq.bandGainsDb.forEach { array.put(it.toDouble()) }
+            prefs.edit()
+                .putBoolean(KEY_EQ_ENABLED, eq.enabled)
+                .putString(KEY_EQ_BANDS, array.toString())
+                .putFloat(KEY_EQ_PREAMP, eq.preampDb)
+                .putString(KEY_EQ_PRESET, eq.presetName)
+                .putString(KEY_REPLAY_GAIN, value.replayGainMode.name)
+                .apply()
+        }
+
+    /** User EQ presets (spec 3.1). */
+    fun userEqPresets(): List<UserEqPreset> {
+        val raw = prefs.getString(KEY_EQ_USER_PRESETS, null)
+            ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { i ->
+                val obj = array.optJSONObject(i) ?: return@mapNotNull null
+                val name = obj.optString("name").takeIf { it.isNotEmpty() }
+                    ?: return@mapNotNull null
+                val bandsArray = obj.optJSONArray("bands") ?: JSONArray()
+                UserEqPreset(
+                    name = name,
+                    bandGainsDb = List(EQ_BAND_COUNT) { index ->
+                        bandsArray.optDouble(index, 0.0).toFloat()
+                            .coerceIn(-12f, 12f)
+                    },
+                    preampDb = obj.optDouble("preamp", 0.0).toFloat()
+                        .coerceIn(-12f, 12f),
+                )
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Saves (or replaces, same name) one user EQ preset. */
+    fun saveUserEqPreset(preset: UserEqPreset) {
+        val updated = userEqPresets().filterNot { it.name == preset.name } +
+            preset
+        saveUserEqPresets(updated)
+    }
+
+    fun deleteUserEqPreset(name: String) {
+        saveUserEqPresets(userEqPresets().filterNot { it.name == name })
+    }
+
+    private fun saveUserEqPresets(list: List<UserEqPreset>) {
+        val array = JSONArray()
+        list.forEach { preset ->
+            val bands = JSONArray()
+            preset.bandGainsDb.forEach { bands.put(it.toDouble()) }
+            array.put(
+                JSONObject()
+                    .put("name", preset.name)
+                    .put("bands", bands)
+                    .put("preamp", preset.preampDb.toDouble()),
+            )
+        }
+        prefs.edit().putString(KEY_EQ_USER_PRESETS, array.toString()).apply()
+    }
+
     fun pendingScrobbles(): List<PendingScrobble> {
         val raw = prefs.getString(KEY_PENDING_SCROBBLES, null)
             ?: return emptyList()
@@ -462,5 +567,11 @@ class SettingsStore(context: Context) {
         const val KEY_ACCENT = "accent_preset"
         const val KEY_QUALITY = "stream_quality_kbps"
         const val KEY_PENDING_SCROBBLES = "pending_scrobbles"
+        const val KEY_EQ_ENABLED = "eq_enabled"
+        const val KEY_EQ_BANDS = "eq_bands_db"
+        const val KEY_EQ_PREAMP = "eq_preamp_db"
+        const val KEY_EQ_PRESET = "eq_preset_name"
+        const val KEY_EQ_USER_PRESETS = "eq_user_presets"
+        const val KEY_REPLAY_GAIN = "replay_gain_mode"
     }
 }

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">cwMusic Player</string>
+    <string name="widget_description">제목·아티스트와 이전/재생·일시정지/다음 버튼</string>
 </resources>
