@@ -289,7 +289,7 @@ class PlaybackService : MediaLibraryService() {
     ): MediaItem = browsableItem(
         id = "$PREFIX_PLAYLIST${playlist.id}",
         title = playlist.name,
-        subtitle = playlist.songCount?.let { "$it곡" },
+        subtitle = playlist.songCount?.let { "${it}곡" },
         coverUrl = if (offline()) {
             null
         } else {
