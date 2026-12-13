@@ -295,11 +295,9 @@ fun SettingsScreen(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(
-                onClick = {
-                    if (category != null) category = null else onBack()
-                },
-            ) { Text(stringResource(R.string.common_back)) }
+            PlayerBackButton {
+                if (category != null) category = null else onBack()
+            }
             val headerCategory = category
             Text(
                 text = if (headerCategory != null) {

@@ -1,5 +1,7 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -147,10 +149,7 @@ fun PlaylistsScreen(
         )
     }
     val scope = rememberCoroutineScope()
-    val playlistListState = rememberLazyListState()
-    val playlistCollapsed =
-        playlistListState.firstVisibleItemIndex > 0 ||
-            playlistListState.firstVisibleItemScrollOffset > 120
+
     val coverUpdated = stringResource(R.string.playlists_cover_updated)
     val coverUnconfirmed =
         stringResource(R.string.playlists_cover_unconfirmed)
@@ -998,9 +997,7 @@ fun PlaylistDetailScreen(
         )
     }
     val playlistListState = rememberLazyListState()
-    val playlistCollapsed =
-        playlistListState.firstVisibleItemIndex > 0 ||
-            playlistListState.firstVisibleItemScrollOffset > 120
+    val header = rememberDetailHeader(playlist.id, 96.dp)
     // Local order while dragging; committed on drag end.
     var dragOrder by remember(session, playlist.id) {
         mutableStateOf<List<Track>?>(null)
@@ -1131,7 +1128,7 @@ fun PlaylistDetailScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        DeckButton(Mark.Back, stringResource(R.string.a11y_nav_back), click = onBack)
+        PlayerBackButton(onBack)
         error?.let { message ->
             Text(
                 text = message,
@@ -1165,21 +1162,17 @@ fun PlaylistDetailScreen(
                             collageCoverArtIds(current.tracks)
                                 .map { session.coverUrl(it, sizePx = 150) },
                         label = current.playlist.name,
-                        size = if (playlistCollapsed) 48.dp else 96.dp,
+                        size = header.artwork,
                     )
                     Column(modifier = Modifier.padding(start = 16.dp)) {
                         Text(
                             text = current.playlist.name,
-                            style = if (playlistCollapsed) {
-                                MaterialTheme.typography.titleMedium
-                            } else {
-                                MaterialTheme.typography.titleLarge
-                            },
+                            style = header.titleStyle(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val totalSeconds = current.tracks.sumOf {
-                            it.durationSeconds ?: 0L
+                        val totalSeconds = remember(current.tracks) {
+                            current.tracks.sumOf { it.durationSeconds ?: 0L }
                         }
                         val subtitle = listOfNotNull(
                             current.playlist.owner,
@@ -1207,14 +1200,14 @@ fun PlaylistDetailScreen(
                             style = MaterialTheme.typography.bodySmall,
                         )
                         val playlistComment = current.playlist.comment
-                        if (!playlistComment.isNullOrBlank() &&
-                            !playlistCollapsed
-                        ) {
-                            Text(
-                                text = playlistComment,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
+                        if (!playlistComment.isNullOrBlank()) {
+                            header.Secondary {
+                                Text(
+                                    text = playlistComment,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1487,6 +1480,7 @@ fun PlaylistDetailScreen(
                         userScrollEnabled = !dragState.isDragging,
                         modifier = Modifier
                             .fillMaxSize()
+                            .nestedScroll(header)
                             .onGloballyPositioned { coordinates ->
                                 listRootY =
                                     coordinates.positionInRoot().y

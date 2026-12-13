@@ -1,5 +1,11 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.flow.first
+
 import androidx.compose.foundation.horizontalScroll
 
 import androidx.compose.foundation.border
@@ -159,9 +165,7 @@ fun FullPlayerScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = onBack) {
-                    Text(stringResource(R.string.player_close))
-                }
+                PlayerBackButton(onBack)
             }
             MessageBox(stringResource(R.string.player_no_track))
         }
@@ -492,7 +496,7 @@ fun FullPlayerScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            DeckButton(Mark.Down, stringResource(R.string.player_close), click = onBack)
+            PlayerBackButton(onBack)
             Text(stringResource(R.string.tv_section_now_playing), style = MaterialTheme.typography.titleMedium)
             DeckButton(Mark.More, stringResource(R.string.player_details)) { showDetails = true }
         }
@@ -1091,28 +1095,42 @@ private fun LyricsPanel(
                 } else {
                     -1
                 }
-                var autoScroll by remember(track.id) {
-                    mutableStateOf(true)
-                }
-                LaunchedEffect(listState.isScrollInProgress) {
-                    if (listState.isScrollInProgress) {
-                        autoScroll = false
+                // A programmatic scroll is not a drag. Only suspend following for a user gesture.
+                val dragging by listState.interactionSource.collectIsDraggedAsState()
+                var following by remember(track.id) { mutableStateOf(true) }
+                var viewport by remember { mutableIntStateOf(0) }
+                LaunchedEffect(dragging, track.id) {
+                    if (dragging) {
+                        following = false
+                    } else if (!following) {
+                        snapshotFlow { listState.isScrollInProgress }.first { !it }
                         delay(5_000L)
-                        autoScroll = true
+                        following = true
                     }
                 }
-                LaunchedEffect(currentIndex, autoScroll) {
-                    if (autoScroll && currentIndex > 0) {
-                        listState.animateScrollToItem(
-                            (currentIndex - if (fontScale > 1.25f) 0 else 1).coerceAtLeast(0),
-                        )
+                val padding = with(LocalDensity.current) { (viewport / 2).toDp() }
+                LaunchedEffect(currentIndex, following, dragging, viewport, fontScale, current) {
+                    if (!following || dragging || currentIndex < 0 || viewport == 0) return@LaunchedEffect
+                    // Wait for the highlighted font and any line wrapping to be measured.
+                    withFrameNanos { }
+                    if (listState.layoutInfo.visibleItemsInfo.none { it.index == currentIndex }) {
+                        listState.animateScrollToItem(currentIndex)
                     }
+                    val layout = listState.layoutInfo
+                    val row = layout.visibleItemsInfo.firstOrNull { it.index == currentIndex }
+                        ?: return@LaunchedEffect
+                    val target = layout.viewportStartOffset +
+                        ((layout.viewportEndOffset - layout.viewportStartOffset - row.size) / 2).coerceAtLeast(0)
+                    val distance = row.offset - target
+                    if (distance != 0) listState.animateScrollBy(distance.toFloat())
                 }
                 LazyColumn(
                     state = listState,
+                    contentPadding = PaddingValues(vertical = if (current.synced) padding else 0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .onSizeChanged { viewport = it.height },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     itemsIndexed(current.lines) { index, line ->
@@ -1239,12 +1257,7 @@ fun QueueScreen(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(
-                onClick = onBack,
-                contentPadding = PaddingValues(
-                    horizontal = 6.dp, vertical = 8.dp,
-                ),
-            ) { Text(stringResource(R.string.common_back)) }
+            PlayerBackButton(onBack)
             Text(
                 text = stringResource(R.string.queue_title),
                 style = MaterialTheme.typography.titleMedium,

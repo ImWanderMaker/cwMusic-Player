@@ -1,5 +1,6 @@
 package kr.ai.cw.music.ui
 
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.height
@@ -560,9 +561,7 @@ private fun HomeSectionAllScreen(
             modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onBack) {
-                Text(stringResource(R.string.common_back))
-            }
+            PlayerBackButton(onBack)
             Text(
                 text = stringResource(
                     R.string.home_section_all_title,
@@ -955,9 +954,7 @@ private fun LibraryCategoryScreen(
             modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onBack) {
-                Text(stringResource(R.string.common_back))
-            }
+            PlayerBackButton(onBack)
             Text(
                 text = stringResource(category.titleRes),
                 style = MaterialTheme.typography.titleMedium,
@@ -1091,13 +1088,9 @@ private fun LibraryCategoryScreen(
                         chosen != null -> Column(
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            TextButton(
-                                onClick = { selectedAlbumArtist = null },
-                            ) {
-                                Text(
-                                    stringResource(R.string.common_back) +
-                                        " · " + chosen,
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                PlayerBackButton { selectedAlbumArtist = null }
+                                Text(chosen, style = MaterialTheme.typography.titleMedium)
                             }
                             AlbumListView(
                                 session = session,
@@ -1178,16 +1171,10 @@ private fun LibraryCategoryScreen(
                         chosen != null -> Column(
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            TextButton(
-                                onClick = { selectedYear = null },
-                            ) {
-                                Text(
-                                    stringResource(R.string.common_back) +
-                                        " · " + stringResource(
-                                            R.string.library_year_label,
-                                            chosen,
-                                        ),
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                PlayerBackButton { selectedYear = null }
+                                Text(stringResource(R.string.library_year_label, chosen),
+                                    style = MaterialTheme.typography.titleMedium)
                             }
                             AlbumListView(
                                 session = session,
@@ -1465,9 +1452,7 @@ fun GenreTracksContent(
             modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onBack) {
-                Text(stringResource(R.string.common_back))
-            }
+            PlayerBackButton(onBack)
             Text(
                 text = genre,
                 style = MaterialTheme.typography.titleMedium,
@@ -2390,8 +2375,7 @@ fun AlbumDetailScreen(
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val scope = rememberCoroutineScope()
     val albumListState = rememberLazyListState()
-    val albumCollapsed = albumListState.firstVisibleItemIndex > 0 ||
-        albumListState.firstVisibleItemScrollOffset > 120
+    val header = rememberDetailHeader(album.id, 120.dp)
     val ratingSavedTemplate = stringResource(R.string.rating_saved, 0)
     val ratingCleared = stringResource(R.string.rating_cleared)
 
@@ -2407,10 +2391,7 @@ fun AlbumDetailScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TextButton(
-            onClick = onBack,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        ) { Text(stringResource(R.string.common_back)) }
+        PlayerBackButton(onBack)
         when (val current = state) {
             is LoadState.Loading -> LoadingBox()
             is LoadState.Failed -> MessageBox(current.message)
@@ -2431,16 +2412,12 @@ fun AlbumDetailScreen(
                             detail.album.coverArtId, sizePx = 600,
                         ),
                         label = detail.album.name,
-                        size = if (albumCollapsed) 48.dp else 120.dp,
+                        size = header.artwork,
                     )
                     Column(modifier = Modifier.padding(start = 16.dp)) {
                         Text(
                             text = detail.album.name,
-                            style = if (albumCollapsed) {
-                                MaterialTheme.typography.titleMedium
-                            } else {
-                                MaterialTheme.typography.titleLarge
-                            },
+                            style = header.titleStyle(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2449,14 +2426,13 @@ fun AlbumDetailScreen(
                             detail.album.year?.toString(),
                             detail.album.genre,
                         ).joinToString(" · ")
-                        if (subtitle.isNotEmpty() && !albumCollapsed) {
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
+                        if (subtitle.isNotEmpty()) {
+                            header.Secondary {
+                                Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
-                        val totalSeconds = detail.tracks.sumOf {
-                            it.durationSeconds ?: 0L
+                        val totalSeconds = remember(detail.tracks) {
+                            detail.tracks.sumOf { it.durationSeconds ?: 0L }
                         }
                         Text(
                             text = stringResource(
@@ -2465,7 +2441,7 @@ fun AlbumDetailScreen(
                             ) + " · " + formatDuration(totalSeconds),
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        if (!albumCollapsed) {
+                        header.Secondary {
                         RatingStars(
                             rating = detail.album.rating,
                             onRate = { rating ->
@@ -2662,7 +2638,7 @@ fun AlbumDetailScreen(
                         .mapNotNull { it.discNumber }.distinct()
                     LazyColumn(
                         state = albumListState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().nestedScroll(header),
                     ) {
                         var lastDisc: Int? = null
                         visibleTracks.forEachIndexed { index, track ->
@@ -2844,10 +2820,7 @@ fun ArtistDetailScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TextButton(
-            onClick = onBack,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        ) { Text(stringResource(R.string.common_back)) }
+        PlayerBackButton(onBack)
         when (val current = state) {
             is LoadState.Loading -> LoadingBox()
             is LoadState.Failed -> MessageBox(current.message)
