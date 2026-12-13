@@ -626,13 +626,14 @@ text = stringResource(R.string.lyrics_external_ask),
                 ) { Text(stringResource(R.string.common_off)) }
             }
         } else if (sourceLabel != null) {
+            val label = sourceLabel!!
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.lyrics_source_label, sourceLabel),
+                    text = stringResource(R.string.lyrics_source_label, label),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

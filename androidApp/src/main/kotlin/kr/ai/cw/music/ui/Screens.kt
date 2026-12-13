@@ -130,11 +130,14 @@ fun HomeScreen(
             } else if (data.values.all { it.isEmpty() }) {
                 MessageBox(stringResource(R.string.home_no_albums))
             } else {
+                val sectionTitles = visibleSections.associateWith {
+                    stringResource(it.titleRes)
+                }
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     visibleSections.forEach { section ->
                         homeSection(
                             session,
-                            stringResource(section.titleRes),
+                            sectionTitles.getValue(section),
                             data[section].orEmpty(),
                             onAlbumClick,
                         )
