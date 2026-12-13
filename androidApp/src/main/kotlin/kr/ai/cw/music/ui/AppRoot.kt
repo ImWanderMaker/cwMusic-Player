@@ -2879,8 +2879,14 @@ private fun MiniPlayer(
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // Remembered: coverUrl() mints a fresh auth token per
+            // call and this row recomposes on every position tick,
+            // which made the cover reload and flicker.
+            val miniCoverUrl = remember(track.id, track.coverArtId, offlineMode) {
+                if (offlineMode) null else session.coverUrl(track.coverArtId)
+            }
             CoverImage(
-                coverUrl = if (offlineMode) null else session.coverUrl(track.coverArtId),
+                coverUrl = miniCoverUrl,
                 label = track.album ?: track.title,
             )
             Column(

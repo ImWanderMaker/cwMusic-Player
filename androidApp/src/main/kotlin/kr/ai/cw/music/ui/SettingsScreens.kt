@@ -313,7 +313,7 @@ fun SettingsScreen(
 
         Box(modifier = Modifier.weight(1f)) {
         when (category) {
-            null -> {
+            null -> Column(modifier = Modifier.fillMaxSize()) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -339,7 +339,7 @@ fun SettingsScreen(
                 if (visible.isEmpty()) {
                     MessageBox(stringResource(R.string.search_no_results))
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(modifier = Modifier.weight(1f)) {
                         items(visible, key = { it.name }) { item ->
                             Column(
                                 modifier = Modifier

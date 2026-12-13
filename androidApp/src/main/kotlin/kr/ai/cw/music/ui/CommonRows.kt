@@ -36,7 +36,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import kr.ai.cw.music.shared.model.Album
 import kr.ai.cw.music.shared.model.Artist
 import kr.ai.cw.music.shared.model.Track
@@ -111,8 +113,32 @@ fun CoverImage(
             color = MaterialTheme.colorScheme.primary,
         )
         if (coverUrl != null) {
+            // Cover URLs carry a fresh auth salt/token on every
+            // generation, so the raw URL changes on each recomposition
+            // (e.g. the mini player refreshing position twice a
+            // second) and Coil would reload + flicker. Key the
+            // request by the URL with auth params stripped and keep
+            // the first request instance for that key.
+            val stableKey = remember(coverUrl) {
+                coverUrl.substringBefore('?') + "?" +
+                    coverUrl.substringAfter('?', "")
+                        .split('&')
+                        .filter {
+                            val name = it.substringBefore('=')
+                            name != "t" && name != "s"
+                        }
+                        .joinToString("&")
+            }
+            val context = LocalContext.current
+            val request = remember(stableKey) {
+                ImageRequest.Builder(context)
+                    .data(coverUrl)
+                    .memoryCacheKey(stableKey)
+                    .diskCacheKey(stableKey)
+                    .build()
+            }
             AsyncImage(
-                model = coverUrl,
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
