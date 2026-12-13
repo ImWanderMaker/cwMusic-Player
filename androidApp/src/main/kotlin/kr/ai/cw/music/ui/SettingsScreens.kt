@@ -1,5 +1,8 @@
 package kr.ai.cw.music.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,12 +26,15 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -40,7 +46,12 @@ import kr.ai.cw.music.data.EQ_PRESET_CUSTOM
 import kr.ai.cw.music.data.UserEqPreset
 import kr.ai.cw.music.data.eqBandLabel
 import kr.ai.cw.music.shared.model.ReplayGainMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kr.ai.cw.music.data.DownloadLocation
 import kr.ai.cw.music.data.SavedAccount
+import kr.ai.cw.music.playback.StreamCache
 import kr.ai.cw.music.data.ThemeMode
 
 /** Settings categories that actually work in this phase (spec 9.1). */
@@ -52,10 +63,12 @@ private enum class SettingsCategory(
     ACCOUNT("서버 및 계정", "계정 전환·추가·삭제", "서버 계정 로그인 전환 추가 삭제 로그아웃"),
     PLAYBACK("재생 · 음질", "스트리밍 음질", "재생 음질 스트리밍 비트레이트 원본"),
     AUDIO("음향 효과", "EQ·ReplayGain", "음향 효과 EQ 이퀄라이저 프리셋 프리앰프 ReplayGain 리플레이게인 음량"),
-    OFFLINE("다운로드 · 오프라인", "오프라인 모드", "다운로드 오프라인 모드"),
+    OFFLINE("다운로드 · 오프라인", "저장 위치·오프라인 모드", "다운로드 오프라인 모드 저장 위치 공유 폴더 Music"),
+    STORAGE("저장 공간 및 캐시", "스트리밍 캐시 용량·삭제", "저장 공간 캐시 용량 상한 삭제 비우기 스트리밍"),
+    BACKUP("백업 및 복원", "설정 JSON 내보내기·가져오기", "백업 복원 내보내기 가져오기 JSON 설정"),
     THEME("화면 및 테마", "테마·강조색", "화면 테마 블랙 화이트 시스템 강조색 포인트 색상"),
     LYRICS("가사", "외부 가사 검색", "가사 외부 검색 동기"),
-    INFO("앱 정보", "버전", "앱 정보 버전 cwMusic Player"),
+    INFO("앱 정보", "버전·라이선스", "앱 정보 버전 라이선스 GPL GitHub cwMusic Player"),
 }
 
 /**
@@ -83,6 +96,14 @@ fun SettingsScreen(
     onSwitchAccount: (SavedAccount) -> Unit,
     onAddAccount: () -> Unit,
     onDeleteAccount: (SavedAccount) -> Unit,
+    downloadLocation: DownloadLocation,
+    onDownloadLocationChange: (DownloadLocation) -> Unit,
+    cacheEnabled: Boolean,
+    onCacheEnabledChange: (Boolean) -> Unit,
+    cacheLimitGb: Int,
+    onCacheLimitGbChange: (Int) -> Unit,
+    onExportBackup: () -> String,
+    onImportBackup: (String) -> String,
     onBack: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
@@ -168,6 +189,18 @@ fun SettingsScreen(
             SettingsCategory.OFFLINE -> OfflineSettings(
                 offlineMode = offlineMode,
                 onOfflineModeChange = onOfflineModeChange,
+                downloadLocation = downloadLocation,
+                onDownloadLocationChange = onDownloadLocationChange,
+            )
+            SettingsCategory.STORAGE -> StorageSettings(
+                cacheEnabled = cacheEnabled,
+                onCacheEnabledChange = onCacheEnabledChange,
+                cacheLimitGb = cacheLimitGb,
+                onCacheLimitGbChange = onCacheLimitGbChange,
+            )
+            SettingsCategory.BACKUP -> BackupSettings(
+                onExportBackup = onExportBackup,
+                onImportBackup = onImportBackup,
             )
             SettingsCategory.THEME -> ThemeSettings(
                 themeMode = themeMode,
@@ -185,14 +218,7 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
-            SettingsCategory.INFO -> Column {
-                SectionTitle("앱 정보")
-                Text(
-                    text = "cwMusic Player 0.1.0",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
+            SettingsCategory.INFO -> AppInfoSettings()
         }
     }
 }
@@ -380,24 +406,338 @@ private fun QualitySettings(
 private fun OfflineSettings(
     offlineMode: Boolean,
     onOfflineModeChange: (Boolean) -> Unit,
+    downloadLocation: DownloadLocation,
+    onDownloadLocationChange: (DownloadLocation) -> Unit,
 ) {
-    Column {
-        SectionTitle("오프라인")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = "오프라인 모드", style = MaterialTheme.typography.titleSmall)
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "offline-title") { SectionTitle("오프라인") }
+        item(key = "offline-toggle") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "오프라인 모드", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "서버 통신을 중단하고 다운로드한 곡만 표시·재생합니다. " +
+                            "재실행 후에도 유지됩니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(checked = offlineMode, onCheckedChange = onOfflineModeChange)
+            }
+        }
+        item(key = "location-title") { SectionTitle("다운로드 저장 위치") }
+        item(key = "location-note") {
+            Text(
+                text = "변경은 이후 다운로드에만 적용됩니다. 기존 파일 이동과 " +
+                    "SD카드·사용자 지정 위치는 후속 단계입니다.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        items(
+            listOf(
+                DownloadLocation.APP_PRIVATE to
+                    ("앱 전용 저장소" to "앱을 삭제하면 다운로드 파일도 함께 삭제됩니다."),
+                DownloadLocation.SHARED_MUSIC to
+                    ("공유 음악 폴더" to
+                        "Music/cwMusic/{서버명}/{앨범 아티스트}/{앨범명}에 " +
+                        "저장하며 앱을 삭제해도 파일이 남습니다."),
+            ),
+            key = { "location-" + it.first.name },
+        ) { option ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onDownloadLocationChange(option.first) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = downloadLocation == option.first,
+                    onClick = { onDownloadLocationChange(option.first) },
+                )
+                Column(modifier = Modifier.padding(start = 8.dp)) {
+                    Text(
+                        text = option.second.first,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = option.second.second,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Storage & streaming cache (spec 9.4, phase 7): on/off, cap
+ * presets, usage and clear. Changes apply from the next playback
+ * service start; clearing never touches manual downloads.
+ */
+@Composable
+private fun StorageSettings(
+    cacheEnabled: Boolean,
+    onCacheEnabledChange: (Boolean) -> Unit,
+    cacheLimitGb: Int,
+    onCacheLimitGbChange: (Int) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var usageBytes by remember { mutableStateOf(StreamCache.usageBytes(context)) }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("캐시 비우기") },
+            text = {
                 Text(
-                    text = "서버 통신을 중단하고 다운로드한 곡만 표시·재생합니다. " +
-                        "재실행 후에도 유지됩니다.",
+                    "스트리밍 캐시를 모두 삭제할까요? 수동으로 다운로드한 " +
+                        "곡은 삭제되지 않습니다.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClear = false
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                StreamCache.clear(context)
+                            }
+                            usageBytes = StreamCache.usageBytes(context)
+                        }
+                    },
+                ) { Text("비우기") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("취소") }
+            },
+        )
+    }
+
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "cache-title") { SectionTitle("스트리밍 캐시") }
+        item(key = "cache-toggle") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "자동 캐시 사용", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "스트리밍한 곡을 임시 저장해 다시 들을 때 " +
+                            "네트워크 사용을 줄입니다. 켜기·용량 변경은 " +
+                            "앱을 다시 시작한 뒤 적용됩니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(checked = cacheEnabled, onCheckedChange = onCacheEnabledChange)
+            }
+        }
+        item(key = "cache-usage") {
+            Text(
+                text = "사용량 ${formatBytes(usageBytes)} / 상한 ${cacheLimitGb}GB",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+        item(key = "cache-limit-title") { SectionTitle("용량 상한") }
+        items(listOf(1, 2, 5, 10, 20, 50), key = { "cache-limit-$it" }) { gb ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onCacheLimitGbChange(gb) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = cacheLimitGb == gb,
+                    onClick = { onCacheLimitGbChange(gb) },
+                )
+                Text(
+                    text = if (gb == 5) "${gb}GB (기본)" else "${gb}GB",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+        item(key = "cache-clear") {
+            TextButton(
+                onClick = { confirmClear = true },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) { Text("캐시 비우기") }
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 1024L) return "${bytes}B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format("%.1fKB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format("%.1fMB", mb)
+    return String.format("%.2fGB", mb / 1024.0)
+}
+
+/**
+ * Backup & restore (spec 9.2, phase 7): JSON export/import through
+ * the system file picker. Export warns that server addresses and
+ * usernames are included; passwords are never exported.
+ */
+@Composable
+private fun BackupSettings(
+    onExportBackup: () -> String,
+    onImportBackup: (String) -> String,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var confirmExport by remember { mutableStateOf(false) }
+    var resultMessage by remember { mutableStateOf<String?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            resultMessage = try {
+                val text = onExportBackup()
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("파일을 열지 못했습니다.")
+                    output.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                }
+                "백업을 내보냈습니다."
+            } catch (e: Exception) {
+                e.message ?: "백업 내보내기에 실패했습니다."
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            resultMessage = try {
+                val text = withContext(Dispatchers.IO) {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("파일을 열지 못했습니다.")
+                    input.use { it.readBytes().toString(Charsets.UTF_8) }
+                }
+                onImportBackup(text)
+            } catch (e: Exception) {
+                e.message ?: "백업 가져오기에 실패했습니다."
+            }
+        }
+    }
+
+    if (confirmExport) {
+        AlertDialog(
+            onDismissRequest = { confirmExport = false },
+            title = { Text("백업 내보내기") },
+            text = {
+                Text(
+                    "백업 파일에는 서버 주소와 사용자 아이디가 포함됩니다. " +
+                        "비밀번호와 인증 토큰, 음원 파일은 포함되지 않습니다.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmExport = false
+                        exportLauncher.launch("cwmusic-backup.json")
+                    },
+                ) { Text("내보내기") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmExport = false }) { Text("취소") }
+            },
+        )
+    }
+
+    Column {
+        SectionTitle("백업 및 복원")
+        Text(
+            text = "서버·계정 목록, 설정, 다운로드한 곡 목록을 JSON 파일로 " +
+                "내보내고 가져옵니다. 복원한 계정은 다시 로그인이 필요하고, " +
+                "실제 파일이 있는 다운로드만 등록됩니다.",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        TextButton(
+            onClick = { confirmExport = true },
+            modifier = Modifier.padding(horizontal = 8.dp),
+        ) { Text("백업 내보내기") }
+        TextButton(
+            onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+            modifier = Modifier.padding(horizontal = 8.dp),
+        ) { Text("백업 가져오기") }
+        resultMessage?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** App info (spec 9.1 category 16): version, GitHub, license. */
+@Composable
+private fun AppInfoSettings() {
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val versionName = remember {
+        try {
+            context.packageManager
+                .getPackageInfo(context.packageName, 0).versionName ?: "0.1.0"
+        } catch (e: Exception) {
+            "0.1.0"
+        }
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "info-title") { SectionTitle("앱 정보") }
+        item(key = "info-version") {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(
+                    text = "cwMusic Player $versionName",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = "Navidrome 클라이언트 음악 플레이어",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Switch(checked = offlineMode, onCheckedChange = onOfflineModeChange)
+        }
+        item(key = "info-github") {
+            TextButton(
+                onClick = {
+                    uriHandler.openUri(
+                        "https://github.com/ImWanderMaker/cwMusic-Player",
+                    )
+                },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) { Text("GitHub 저장소") }
+        }
+        item(key = "info-license-title") { SectionTitle("라이선스") }
+        item(key = "info-license") {
+            Text(
+                text = "이 앱은 GNU General Public License v3.0 only " +
+                    "(GPL-3.0-only)로 배포됩니다. 전문은 저장소의 " +
+                    "LICENSE 파일을 참조하세요.\n\n" +
+                    "사용한 오픈소스: Jetpack Compose, Media3, " +
+                    "Kotlin Multiplatform, Ktor, Coil (각 Apache License 2.0).",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
     }
 }

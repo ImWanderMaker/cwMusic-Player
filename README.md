@@ -5,7 +5,7 @@ Jetpack Compose UI + Media3 재생 엔진을 기반으로 하며, iOS 확장은 
 
 기기 연동 서버인 cwMusic Connect는 별도 저장소이며, Player 완성 후 개발합니다.
 
-## 현재 상태: 6단계 (EQ·ReplayGain·Android Auto·위젯)
+## 현재 상태: 7단계 (Android TV·공유 폴더 다운로드·캐시·백업)
 
 - Kotlin Multiplatform `shared` 모듈: 도메인 모델, Navidrome Subsonic API
   클라이언트 (`ping`, 앨범 목록, 아티스트/앨범 상세, `search3`,
@@ -27,13 +27,19 @@ Jetpack Compose UI + Media3 재생 엔진을 기반으로 하며, iOS 확장은 
   자체 10밴드 EQ(±12dB·프리앰프·프리셋·사용자 프리셋, 오디오 세션
   Equalizer로 적용), ReplayGain(자동 기본, 앨범/트랙 규칙),
   Android Auto 라이브러리 탐색(홈 분류·플레이리스트·아티스트·앨범·
-  즐겨찾기·다운로드)·검색·음성 검색, 홈 위젯 4×1(RemoteViews)
+  즐겨찾기·다운로드)·검색·음성 검색, 홈 위젯 4×1(RemoteViews),
+  Android TV(leanback 런처, 왼쪽 내비게이션·앨범 그리드·앨범 상세,
+  회전 커버+동기 가사 재생 화면, 리모컨 포커스),
+  다운로드 저장 위치 선택(앱 전용 / 공유 `Music/cwMusic/...` 폴더,
+  MediaStore), 스트리밍 자동 캐시(SimpleCache, 기본 켜짐·5GB,
+  용량 프리셋·사용량·비우기), JSON 백업/복원(비밀번호 제외,
+  파일 있는 다운로드만 등록), 앱 정보·라이선스
 - 앱 ID `kr.ai.cw.music`, Android 10(API 29) 이상
 - GitHub Actions에서 단위 테스트 + 디버그 APK 빌드
 
-아직 없는 것: 회전 LP, 라이브러리 로컬 동기화, 공유 음악 폴더/SD
-저장 위치, 스트리밍 캐시, 외부 가사 검색, 출력 기기별 EQ 자동 적용,
-위젯 다른 크기·테마, 기기 연동.
+아직 없는 것: 라이브러리 로컬 동기화, SD/사용자 지정 저장 위치와
+기존 다운로드 이동, 외부 가사 검색, 출력 기기별 EQ 자동 적용,
+위젯 다른 크기·테마, TV QR 로그인·화면 보호, 기기 연동.
 단계별 계획은 명세 문서를 따릅니다.
 
 ## 빌드

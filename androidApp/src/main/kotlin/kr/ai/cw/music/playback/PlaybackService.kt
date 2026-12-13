@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -71,6 +72,12 @@ class PlaybackService : MediaLibraryService() {
                 /* handleAudioFocus= */ true,
             )
             .setHandleAudioBecomingNoisy(true)
+            // Streaming auto-cache (spec 9.4): settings are read
+            // here, so cache changes apply from the next start.
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(this)
+                    .setDataSourceFactory(StreamCache.dataSourceFactory(this)),
+            )
             .build()
         effects = AudioEffects(player)
         player.addListener(object : Player.Listener {

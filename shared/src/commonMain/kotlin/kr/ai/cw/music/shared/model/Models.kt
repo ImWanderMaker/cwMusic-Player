@@ -71,10 +71,13 @@ data class Track(
     val id: String,
     val title: String,
     val artist: String? = null,
+    /** Album artist; download folders prefer it over [artist] (spec 4.1). */
+    val albumArtist: String? = null,
     val album: String? = null,
     val albumId: String? = null,
     val durationSeconds: Long? = null,
     val trackNumber: Int? = null,
+    val discNumber: Int? = null,
     val suffix: String? = null,
     val bitRateKbps: Int? = null,
     val coverArtId: String? = null,

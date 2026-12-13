@@ -257,13 +257,18 @@ class NavidromePlaylistTest {
     fun parseSongReplayGainAndSelection() {
         val body = """
             {"subsonic-response":{"status":"ok","song":{
-              "id":"s1","title":"Song","albumId":"a1",
+              "id":"s1","title":"Song","albumId":"a1","artist":"Singer",
+              "albumArtists":[{"id":"aa1","name":"Album Artist"}],
+              "track":3,"discNumber":2,
               "replayGain":{"trackGain":-6.5,"albumGain":-8.0,
                 "trackPeak":0.9,"albumPeak":0.95}}}}
         """.trimIndent()
         val track = assertIs<NavidromeResult.Success<*>>(
             parseSongResponse(body),
         ).value as kr.ai.cw.music.shared.model.Track
+        assertEquals("Album Artist", track.albumArtist)
+        assertEquals(3, track.trackNumber)
+        assertEquals(2, track.discNumber)
         assertEquals(-6.5, track.replayGainTrackDb)
         assertEquals(-8.0, track.replayGainAlbumDb)
         val auto = kr.ai.cw.music.shared.model.ReplayGainMode.AUTO

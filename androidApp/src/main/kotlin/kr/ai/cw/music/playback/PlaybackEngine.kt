@@ -352,6 +352,7 @@ with(track) {
         putString(TrackExtras.KEY_ID, id)
         putString(TrackExtras.KEY_TITLE, title)
         putString(TrackExtras.KEY_ARTIST, artist)
+        putString(TrackExtras.KEY_ALBUM_ARTIST, albumArtist)
         putString(TrackExtras.KEY_ALBUM, album)
         putString(TrackExtras.KEY_ALBUM_ID, albumId)
         putLong(TrackExtras.KEY_DURATION_SECONDS, durationSeconds ?: -1L)
@@ -370,11 +371,20 @@ with(track) {
         .apply { coverUrl?.let { setArtworkUri(Uri.parse(it)) } }
         .setExtras(extras)
         .build()
-    return MediaItem.Builder()
+    val builder = MediaItem.Builder()
         .setMediaId(id)
         .setUri(streamUrl)
         .setMediaMetadata(metadata)
-        .build()
+    // Stable cache key (spec 9.4): stream URLs carry a fresh auth
+    // salt per play, so keying by URL would never hit the cache.
+    // Host + track + quality keeps servers/qualities apart; local
+    // downloads (file/content) get no key and bypass the cache.
+    val uri = Uri.parse(streamUrl)
+    if (uri.scheme == "http" || uri.scheme == "https") {
+        val quality = uri.getQueryParameter("maxBitRate") ?: "raw"
+        builder.setCustomCacheKey("${uri.host}:$id:$quality")
+    }
+    return builder.build()
     }
 }
 
@@ -391,6 +401,7 @@ internal fun mediaItemToTrack(item: MediaItem): Track {
             ?: "",
         artist = extras?.getString(TrackExtras.KEY_ARTIST)
             ?: metadata.artist?.toString(),
+        albumArtist = extras?.getString(TrackExtras.KEY_ALBUM_ARTIST),
         album = extras?.getString(TrackExtras.KEY_ALBUM)
             ?: metadata.albumTitle?.toString(),
         albumId = extras?.getString(TrackExtras.KEY_ALBUM_ID),
@@ -414,6 +425,7 @@ internal object TrackExtras {
     const val KEY_ID = "kr.ai.cw.music.ID"
     const val KEY_TITLE = "kr.ai.cw.music.TITLE"
     const val KEY_ARTIST = "kr.ai.cw.music.ARTIST"
+    const val KEY_ALBUM_ARTIST = "kr.ai.cw.music.ALBUM_ARTIST"
     const val KEY_ALBUM = "kr.ai.cw.music.ALBUM"
     const val KEY_ALBUM_ID = "kr.ai.cw.music.ALBUM_ID"
     const val KEY_DURATION_SECONDS = "kr.ai.cw.music.DURATION_SECONDS"

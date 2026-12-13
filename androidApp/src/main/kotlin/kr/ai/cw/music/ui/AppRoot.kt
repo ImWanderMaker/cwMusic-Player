@@ -40,6 +40,8 @@ import kr.ai.cw.music.data.ThemeMode
 import kr.ai.cw.music.data.DownloadManager
 import kr.ai.cw.music.data.SavedAccount
 import kr.ai.cw.music.data.AudioSettings
+import kr.ai.cw.music.data.Backup
+import kr.ai.cw.music.data.DownloadLocation
 import kr.ai.cw.music.data.SettingsStore
 import kr.ai.cw.music.data.UserEqPreset
 import kr.ai.cw.music.playback.PlaybackController
@@ -140,6 +142,11 @@ private fun AppContent(
     var showSettings by remember { mutableStateOf(false) }
     // Manual offline mode persists across relaunch (spec 4.3).
     var offlineMode by remember { mutableStateOf(settingsStore.offlineMode) }
+    var downloadLocation by remember {
+        mutableStateOf(settingsStore.downloadLocation)
+    }
+    var cacheEnabled by remember { mutableStateOf(settingsStore.cacheEnabled) }
+    var cacheLimitGb by remember { mutableStateOf(settingsStore.cacheLimitGb) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var playlistRefresh by remember { mutableStateOf(0) }
@@ -366,6 +373,25 @@ private fun AppContent(
         }
     }
 
+    // Android TV (spec UI-15): leanback devices get the TV layout;
+    // session/playback/scrobble above are shared with the phone UI.
+    val isTv = remember {
+        context.packageManager.hasSystemFeature(
+            android.content.pm.PackageManager.FEATURE_LEANBACK,
+        )
+    }
+    if (isTv) {
+        TvScreen(
+            session = session,
+            playback = playback,
+            offlineMode = offlineMode,
+            downloadedTracks = downloadManager.downloadsFor(session.server)
+                .map { it.track },
+            onPlayTracks = ::playTracks,
+        )
+        return
+    }
+
     if (showAccountPanel) {
         AccountPanel(
             accounts = accounts,
@@ -466,6 +492,69 @@ private fun AppContent(
                         account = null
                         showSettings = false
                         detailStack = emptyList()
+                    }
+                }
+            },
+            downloadLocation = downloadLocation,
+            onDownloadLocationChange = { location ->
+                downloadLocation = location
+                settingsStore.downloadLocation = location
+            },
+            cacheEnabled = cacheEnabled,
+            onCacheEnabledChange = { enabled ->
+                cacheEnabled = enabled
+                settingsStore.cacheEnabled = enabled
+            },
+            cacheLimitGb = cacheLimitGb,
+            onCacheLimitGbChange = { gb ->
+                cacheLimitGb = gb
+                settingsStore.cacheLimitGb = gb
+            },
+            onExportBackup = {
+                Backup.export(
+                    accounts = accountStore.loadAll(),
+                    settings = settingsStore,
+                    downloads = downloadManager.downloads,
+                )
+            },
+            onImportBackup = { text ->
+                val result = Backup.import(
+                    text = text,
+                    existingAccountIds = accountStore.loadAll()
+                        .map { it.id }.toSet(),
+                    settings = settingsStore,
+                    downloadManager = downloadManager,
+                )
+                // Refresh in-memory settings from the restored values.
+                onThemeModeChange(settingsStore.themeMode)
+                onAccentPresetChange(settingsStore.accentPreset)
+                streamQualityKbps = settingsStore.streamQualityKbps
+                audioSettings = settingsStore.audioSettings
+                userEqPresets = settingsStore.userEqPresets()
+                offlineMode = settingsStore.offlineMode
+                downloadLocation = settingsStore.downloadLocation
+                cacheEnabled = settingsStore.cacheEnabled
+                cacheLimitGb = settingsStore.cacheLimitGb
+                playback.applyAudioSettings()
+                buildString {
+                    append("복원이 끝났습니다. ")
+                    append("다운로드 ${result.downloadsRegistered}곡 등록")
+                    if (result.downloadsMissing.isNotEmpty()) {
+                        append(", 파일이 없어 ${result.downloadsMissing.size}곡 누락")
+                    }
+                    append(". ")
+                    if (result.accountsAlreadyRegistered > 0) {
+                        append(
+                            "계정 ${result.accountsAlreadyRegistered}개는 " +
+                                "이미 등록돼 있습니다. ",
+                        )
+                    }
+                    if (result.accountsNeedingLogin.isNotEmpty()) {
+                        append(
+                            "다시 로그인이 필요한 계정: " +
+                                result.accountsNeedingLogin.joinToString(", ") +
+                                " (계정 추가에서 로그인하세요)",
+                        )
                     }
                 }
             },

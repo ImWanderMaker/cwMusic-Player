@@ -1,7 +1,10 @@
 package kr.ai.cw.music.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -29,7 +32,20 @@ data class DownloadedTrack(
     val fileName: String,
     val sizeBytes: Long,
     val downloadedAtMs: Long,
+    /** MediaStore content URI when stored in the shared music folder. */
+    val mediaStoreUri: String? = null,
+    /** e.g. Music/cwMusic/{서버명}/{앨범 아티스트}/{앨범명} (spec 4.1). */
+    val relativePath: String? = null,
 )
+
+/** Where manual downloads are stored (spec 4.1). */
+enum class DownloadLocation {
+    /** App-private storage; removed with the app. */
+    APP_PRIVATE,
+
+    /** Shared Music/cwMusic folder via MediaStore; survives uninstall. */
+    SHARED_MUSIC,
+}
 
 /** In-progress / failed state for one track, keyed by server+song. */
 sealed interface DownloadState {
@@ -41,13 +57,13 @@ sealed interface DownloadState {
 /**
  * Manual downloads (spec section 4, phase 4 subset).
  *
- * Original files are stored as-is (no transcoding) in app-private
- * storage. TODO(phase 5): spec 4.1 default path
+ * Original files are stored as-is (no transcoding). Location is a
+ * setting (spec 4.1, phase 7): app-private storage, or the shared
  * `Music/cwMusic/{서버명}/{앨범 아티스트}/{앨범명}/{트랙번호}. {곡제목}.{확장자}`
- * in the shared music folder plus SD/custom locations needs
- * MediaStore/SAF handling; app-private storage avoids broad storage
- * permission but files are removed with the app, unlike the spec's
- * shared-folder rule. Dedupe key is server identity + songId, so
+ * folder via MediaStore (no storage permission needed on API 29+,
+ * file survives uninstall). Changing the setting applies to new
+ * downloads only; moving existing files and SD/custom locations
+ * (SAF) are TODO. Dedupe key is server identity + songId, so
  * accounts on the same server share download state (spec 4.1).
  *
  * Transfers run on a plain coroutine scope with at most 3 concurrent
@@ -68,10 +84,24 @@ class DownloadManager(context: Context) {
         private set
 
     init {
-        downloads = loadIndex().filter { entry ->
-            // Externally deleted file = not downloaded (spec 4.1).
-            fileFor(entry).let { it.isFile && it.length() > 0L }
+        downloads = loadIndex().filter { entry -> entryExists(entry) }
+    }
+
+    /** Externally deleted file/row = not downloaded (spec 4.1). */
+    private fun entryExists(entry: DownloadedTrack): Boolean {
+        val uri = entry.mediaStoreUri
+        if (uri != null) {
+            return try {
+                appContext.contentResolver.query(
+                    Uri.parse(uri),
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    null, null, null,
+                )?.use { it.count > 0 } ?: false
+            } catch (e: Exception) {
+                false
+            }
         }
+        return fileFor(entry).let { it.isFile && it.length() > 0L }
     }
 
     /** Stable server identity: survives display-name changes. */
@@ -93,11 +123,12 @@ class DownloadManager(context: Context) {
     fun downloadsFor(server: MusicServer): List<DownloadedTrack> =
         downloads.filter { it.serverKey == serverKey(server) }
 
-    /** Local file URI for playback, or null when not downloaded. */
+    /** Local file/content URI for playback, or null if not downloaded. */
     fun localUri(server: MusicServer, trackId: String): String? {
         val entry = downloads.firstOrNull {
             it.serverKey == serverKey(server) && it.track.id == trackId
         } ?: return null
+        entry.mediaStoreUri?.let { return it }
         val file = fileFor(entry)
         return if (file.isFile && file.length() > 0L) {
             Uri.fromFile(file).toString()
@@ -139,27 +170,29 @@ class DownloadManager(context: Context) {
         track: Track,
         url: String,
     ) {
-        val dir = File(appContext.filesDir, "downloads/$serverKey")
         val suffix = track.suffix?.lowercase()?.filter { it.isLetterOrDigit() }
             ?.takeIf { it.isNotEmpty() } ?: "bin"
         val safeId = track.id.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val target = File(dir, "$safeId.$suffix")
-        val partial = File(dir, "$safeId.$suffix.part")
+        // Download into a private partial file first; only a complete
+        // file is published to its final location (spec 4.1).
+        val partialDir = File(appContext.cacheDir, "downloads-partial")
+        val partial = File(partialDir, "$serverKey-$safeId.$suffix.part")
+        var publishedUri: Uri? = null
         try {
             withContext(Dispatchers.Main) {
                 setState(key, DownloadState.Downloading(null))
             }
-            dir.mkdirs()
+            partialDir.mkdirs()
             val connection = URL(url).openConnection() as HttpURLConnection
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
+            var copied = 0L
             try {
                 val code = connection.responseCode
                 if (code !in 200..299) {
                     throw IllegalStateException("서버가 다운로드를 거부했습니다. ($code)")
                 }
                 val total = connection.contentLengthLong
-                var copied = 0L
                 var lastReported = -1
                 connection.inputStream.use { input ->
                     partial.outputStream().use { output ->
@@ -193,18 +226,40 @@ class DownloadManager(context: Context) {
             } finally {
                 connection.disconnect()
             }
-            if (target.exists()) target.delete()
-            if (!partial.renameTo(target)) {
-                partial.copyTo(target, overwrite = true)
-                partial.delete()
+            val location = SettingsStore(appContext).downloadLocation
+            val entry = if (location == DownloadLocation.SHARED_MUSIC) {
+                val relativePath = sharedRelativePath(server, track)
+                val displayName = sharedDisplayName(track, suffix)
+                val uri = publishToMediaStore(
+                    partial, displayName, relativePath, suffix,
+                )
+                publishedUri = uri
+                DownloadedTrack(
+                    serverKey = serverKey,
+                    track = track,
+                    fileName = displayName,
+                    sizeBytes = copied,
+                    downloadedAtMs = System.currentTimeMillis(),
+                    mediaStoreUri = uri.toString(),
+                    relativePath = relativePath,
+                )
+            } else {
+                val dir = File(appContext.filesDir, "downloads/$serverKey")
+                dir.mkdirs()
+                val target = File(dir, "$safeId.$suffix")
+                if (target.exists()) target.delete()
+                if (!partial.renameTo(target)) {
+                    partial.copyTo(target, overwrite = true)
+                }
+                DownloadedTrack(
+                    serverKey = serverKey,
+                    track = track,
+                    fileName = target.name,
+                    sizeBytes = target.length(),
+                    downloadedAtMs = System.currentTimeMillis(),
+                )
             }
-            val entry = DownloadedTrack(
-                serverKey = serverKey,
-                track = track,
-                fileName = target.name,
-                sizeBytes = target.length(),
-                downloadedAtMs = System.currentTimeMillis(),
-            )
+            partial.delete()
             withContext(Dispatchers.Main) {
                 downloads = (downloads.filterNot {
                     it.serverKey == serverKey && it.track.id == track.id
@@ -214,6 +269,13 @@ class DownloadManager(context: Context) {
             }
         } catch (e: Exception) {
             partial.delete()
+            publishedUri?.let { uri ->
+                try {
+                    appContext.contentResolver.delete(uri, null, null)
+                } catch (ignored: Exception) {
+                    // Best effort cleanup of the unpublished row.
+                }
+            }
             withContext(Dispatchers.Main) {
                 setState(
                     key,
@@ -225,13 +287,123 @@ class DownloadManager(context: Context) {
         }
     }
 
+
+    /**
+     * Spec 4.1 shared path: Music/cwMusic/{서버명}/{앨범 아티스트}/
+     * {앨범명}, album artist falling back to track artist. Multi-disc
+     * subfolder only when a later disc is known (discNumber > 1);
+     * total disc count is not in the model yet (TODO).
+     */
+    private fun sharedRelativePath(server: MusicServer, track: Track): String {
+        val parts = mutableListOf(
+            Environment.DIRECTORY_MUSIC,
+            "cwMusic",
+            sanitizePathPart(server.name),
+            sanitizePathPart(track.albumArtist ?: track.artist ?: "알 수 없는 아티스트"),
+            sanitizePathPart(track.album ?: "알 수 없는 앨범"),
+        )
+        val disc = track.discNumber
+        if (disc != null && disc > 1) {
+            parts += "Disc $disc"
+        }
+        return parts.joinToString("/")
+    }
+
+    /** Spec 4.1 file name: {트랙번호}. {곡제목}.{확장자}. */
+    private fun sharedDisplayName(track: Track, suffix: String): String {
+        val title = sanitizePathPart(track.title)
+        val number = track.trackNumber
+        return if (number != null && number > 0) {
+            "$number. $title.$suffix"
+        } else {
+            "$title.$suffix"
+        }
+    }
+
+    /** Strips path separators and other unsafe characters (spec 4.1). */
+    private fun sanitizePathPart(raw: String): String {
+        val cleaned = raw
+            .replace(Regex("[\\/:*?\"<>|]"), "_")
+            .trim()
+            .trim('.')
+            .take(120)
+            .trim()
+        return cleaned.ifEmpty { "알 수 없음" }
+    }
+
+    private fun mimeTypeFor(suffix: String): String = when (suffix) {
+        "flac" -> "audio/flac"
+        "mp3" -> "audio/mpeg"
+        "m4a", "aac" -> "audio/mp4"
+        "ogg", "opus" -> "audio/ogg"
+        "wav" -> "audio/wav"
+        "aif", "aiff" -> "audio/aiff"
+        "wma" -> "audio/x-ms-wma"
+        else -> "audio/*"
+    }
+
+    /**
+     * Publishes a completed download into the shared music folder.
+     * IS_PENDING keeps other apps from seeing a half-written file;
+     * a same-name collision is auto-renamed by MediaStore.
+     */
+    private fun publishToMediaStore(
+        source: File,
+        displayName: String,
+        relativePath: String,
+        suffix: String,
+    ): Uri {
+        val resolver = appContext.contentResolver
+        val collection = MediaStore.Audio.Media
+            .getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeTypeFor(suffix))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(collection, values)
+            ?: throw IllegalStateException("공유 폴더에 파일을 만들지 못했습니다.")
+        try {
+            val output = resolver.openOutputStream(uri)
+                ?: throw IllegalStateException("공유 폴더 파일을 열지 못했습니다.")
+            output.use { out ->
+                source.inputStream().use { input -> input.copyTo(out) }
+            }
+            val done = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            resolver.update(uri, done, null, null)
+        } catch (e: Exception) {
+            try {
+                resolver.delete(uri, null, null)
+            } catch (ignored: Exception) {
+                // Best effort: pending row stays hidden from other apps.
+            }
+            throw e
+        }
+        return uri
+    }
+
     /** Deletes the file and its index entry (spec 4.1). */
     fun delete(server: MusicServer, trackId: String) {
         val entry = downloads.firstOrNull {
             it.serverKey == serverKey(server) && it.track.id == trackId
         } ?: return
         scope.launch {
-            fileFor(entry).delete()
+            val uri = entry.mediaStoreUri
+            if (uri != null) {
+                // Own MediaStore rows delete without extra permission;
+                // an already-gone row (0 deleted) also counts as done.
+                try {
+                    appContext.contentResolver.delete(Uri.parse(uri), null, null)
+                } catch (e: Exception) {
+                    // Keep the entry so the state is not silently lost.
+                    return@launch
+                }
+            } else {
+                fileFor(entry).delete()
+            }
             withContext(Dispatchers.Main) {
                 downloads = downloads - entry
                 states = states - key(server, trackId)
@@ -246,6 +418,35 @@ class DownloadManager(context: Context) {
 
     private fun setState(key: String, state: DownloadState) {
         states = states + (key to state)
+    }
+
+    /**
+     * Backup restore (spec 9.2): registers only entries whose file
+     * actually exists here; returns the missing ones so the caller
+     * can report them. Never starts a transfer by itself and never
+     * duplicates an existing registration.
+     */
+    fun registerRestored(entries: List<DownloadedTrack>): List<DownloadedTrack> {
+        val missing = mutableListOf<DownloadedTrack>()
+        var changed = false
+        entries.forEach { entry ->
+            val already = downloads.any {
+                it.serverKey == entry.serverKey && it.track.id == entry.track.id
+            }
+            when {
+                already -> Unit
+                entryExists(entry) -> {
+                    downloads = downloads + entry
+                    changed = true
+                }
+                else -> missing += entry
+            }
+        }
+        if (changed) {
+            downloads = downloads.sortedByDescending { it.downloadedAtMs }
+            saveIndex()
+        }
+        return missing
     }
 
     private fun fileFor(entry: DownloadedTrack): File =
@@ -263,10 +464,14 @@ class DownloadManager(context: Context) {
                     obj.put("fileName", entry.fileName)
                     obj.put("sizeBytes", entry.sizeBytes)
                     obj.put("downloadedAtMs", entry.downloadedAtMs)
+                    obj.put("mediaStoreUri", entry.mediaStoreUri ?: JSONObject.NULL)
+                    obj.put("relativePath", entry.relativePath ?: JSONObject.NULL)
                     val track = entry.track
                     obj.put("id", track.id)
                     obj.put("title", track.title)
                     obj.put("artist", track.artist ?: JSONObject.NULL)
+                    obj.put("albumArtist", track.albumArtist ?: JSONObject.NULL)
+                    obj.put("discNumber", track.discNumber ?: JSONObject.NULL)
                     obj.put("album", track.album ?: JSONObject.NULL)
                     obj.put("albumId", track.albumId ?: JSONObject.NULL)
                     obj.put("durationSeconds", track.durationSeconds ?: JSONObject.NULL)
@@ -304,10 +509,18 @@ class DownloadManager(context: Context) {
                     fileName = obj.optString("fileName"),
                     sizeBytes = obj.optLong("sizeBytes"),
                     downloadedAtMs = obj.optLong("downloadedAtMs"),
+                    mediaStoreUri = optString("mediaStoreUri"),
+                    relativePath = optString("relativePath"),
                     track = Track(
                         id = obj.optString("id"),
                         title = obj.optString("title"),
                         artist = optString("artist"),
+                        albumArtist = optString("albumArtist"),
+                        discNumber = if (obj.isNull("discNumber")) {
+                            null
+                        } else {
+                            obj.optInt("discNumber")
+                        },
                         album = optString("album"),
                         albumId = optString("albumId"),
                         durationSeconds = if (obj.isNull("durationSeconds")) {
@@ -416,6 +629,36 @@ class SettingsStore(context: Context) {
      * (`format=raw`), otherwise one of 320/256/192/128/96/64.
      * Downloaded originals always play locally regardless.
      */
+    /** Download storage location (spec 4.1); new downloads only. */
+    var downloadLocation: DownloadLocation
+        get() = try {
+            DownloadLocation.valueOf(
+                prefs.getString(
+                    KEY_DOWNLOAD_LOCATION,
+                    DownloadLocation.APP_PRIVATE.name,
+                ) ?: DownloadLocation.APP_PRIVATE.name,
+            )
+        } catch (e: IllegalArgumentException) {
+            DownloadLocation.APP_PRIVATE
+        }
+        set(value) {
+            prefs.edit().putString(KEY_DOWNLOAD_LOCATION, value.name).apply()
+        }
+
+    /** Streaming auto-cache on/off (spec 4.2/9.4, default on). */
+    var cacheEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CACHE_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_CACHE_ENABLED, value).apply()
+        }
+
+    /** Streaming cache cap in GB (spec 9.4, default 5). */
+    var cacheLimitGb: Int
+        get() = prefs.getInt(KEY_CACHE_LIMIT_GB, 5).coerceAtLeast(1)
+        set(value) {
+            prefs.edit().putInt(KEY_CACHE_LIMIT_GB, value.coerceAtLeast(1)).apply()
+        }
+
     var streamQualityKbps: Int
         get() = prefs.getInt(KEY_QUALITY, 0)
         set(value) {
@@ -573,5 +816,8 @@ class SettingsStore(context: Context) {
         const val KEY_EQ_PRESET = "eq_preset_name"
         const val KEY_EQ_USER_PRESETS = "eq_user_presets"
         const val KEY_REPLAY_GAIN = "replay_gain_mode"
+        const val KEY_DOWNLOAD_LOCATION = "download_location"
+        const val KEY_CACHE_ENABLED = "cache_enabled"
+        const val KEY_CACHE_LIMIT_GB = "cache_limit_gb"
     }
 }

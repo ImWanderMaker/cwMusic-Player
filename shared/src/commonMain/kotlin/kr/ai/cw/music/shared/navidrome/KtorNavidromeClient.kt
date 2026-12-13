@@ -235,10 +235,18 @@ internal fun parseTrack(obj: JsonObject): Track? {
         id = id,
         title = title,
         artist = obj.str("artist"),
+        // OpenSubsonic albumArtists list, else classic albumArtist.
+        albumArtist = obj.str("albumArtist") ?: try {
+            obj["albumArtists"]?.jsonArray?.firstOrNull()
+                ?.jsonObject?.str("name")
+        } catch (e: Exception) {
+            null
+        },
         album = obj.str("album"),
         albumId = obj.str("albumId"),
         durationSeconds = obj.long("duration"),
         trackNumber = obj.int("track"),
+        discNumber = obj.int("discNumber"),
         suffix = obj.str("suffix"),
         bitRateKbps = obj.int("bitRate"),
         coverArtId = obj.str("coverArt"),

@@ -11,6 +11,15 @@
     <!-- EQ / loudness effects on the playback audio session (spec 3.1). -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
+    <!-- Android TV (spec UI-15): leanback optional so phones/tablets
+         still install; TV has no touchscreen requirement. -->
+    <uses-feature
+        android:name="android.software.leanback"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+
     <!--
       Cleartext is allowed so user-registered generic Navidrome servers on
       plain HTTP can work. The app warns and requires explicit consent
@@ -23,6 +32,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:banner="@drawable/tv_banner"
         android:theme="@style/Theme.CwMusic"
         android:usesCleartextTraffic="true">
 
@@ -33,6 +43,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <!-- Android TV home row (spec UI-15). -->
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
 
