@@ -341,9 +341,10 @@ private fun ShareRow(
     onDelete: () -> Unit,
 ) {
     Column(modifier = Modifier.padding(vertical = 8.dp)) {
-        if (!share.description.isNullOrBlank()) {
+        val shareDescription = share.description
+        if (!shareDescription.isNullOrBlank()) {
             Text(
-                text = share.description,
+                text = shareDescription,
                 style = MaterialTheme.typography.titleSmall,
             )
         }
@@ -567,14 +568,16 @@ fun TrackDetailsDialog(
                     stringResource(R.string.details_year),
                     detail.year?.toString() ?: unknown,
                 )
+                val discNumber = detail.discNumber
+                val trackNumber = detail.trackNumber
                 val trackLabel = when {
-                    detail.discNumber != null && detail.trackNumber != null ->
+                    discNumber != null && trackNumber != null ->
                         stringResource(
                             R.string.details_disc_track,
-                            detail.discNumber, detail.trackNumber,
+                            discNumber, trackNumber,
                         )
-                    detail.trackNumber != null -> stringResource(
-                        R.string.details_track_number, detail.trackNumber,
+                    trackNumber != null -> stringResource(
+                        R.string.details_track_number, trackNumber,
                     )
                     else -> unknown
                 }

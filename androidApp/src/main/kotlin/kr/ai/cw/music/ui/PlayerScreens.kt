@@ -549,7 +549,9 @@ fun FullPlayerScreen(
             }
         }
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val wide = maxWidth >= 700.dp
+            val boxMaxWidth = maxWidth
+            val boxMaxHeight = maxHeight
+            val wide = boxMaxWidth >= 700.dp
             if (wide) {
                 // Tablet / unfolded foldable / landscape phone
                 // (spec UI-14): LP left, controls right.
@@ -559,7 +561,7 @@ fun FullPlayerScreen(
                         .padding(horizontal = 24.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val lpSize = minOf(maxHeight * 0.8f, maxWidth * 0.45f)
+                    val lpSize = minOf(boxMaxHeight * 0.8f, boxMaxWidth * 0.45f)
                     lpAndLyrics(Modifier.size(lpSize))
                     controls(
                         Modifier
@@ -576,9 +578,9 @@ fun FullPlayerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     val lpSize = if (lyricsFullscreen && showLyrics) {
-                        maxHeight * 0.55f
+                        boxMaxHeight * 0.55f
                     } else {
-                        minOf(maxWidth * 0.85f, maxHeight * 0.42f)
+                        minOf(boxMaxWidth * 0.85f, boxMaxHeight * 0.42f)
                     }
                     lpAndLyrics(Modifier.size(lpSize))
                     controls(

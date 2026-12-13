@@ -615,7 +615,7 @@ class WidgetConfigActivity : Activity() {
             val button = Button(this).apply {
                 text = getString(labelRes)
                 setOnClickListener {
-                    background = value
+                    this@WidgetConfigActivity.background = value
                     optionButtons.forEach { other ->
                         other.isSelected = other === this
                     }
@@ -659,7 +659,7 @@ class WidgetConfigActivity : Activity() {
             setOnClickListener {
                 PlayerWidgetState.saveDesign(
                     this@WidgetConfigActivity,
-                    widgetId, background, transparency,
+                    widgetId, this@WidgetConfigActivity.background, transparency,
                 )
                 PlayerWidgetState.refresh(this@WidgetConfigActivity)
                 val result = Intent().putExtra(

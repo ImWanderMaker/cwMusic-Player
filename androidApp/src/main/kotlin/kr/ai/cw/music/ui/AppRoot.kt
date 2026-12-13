@@ -1188,25 +1188,21 @@ private fun AppContent(
                 }
             },
             onDetails = { detailsTrack = track },
-            onGoArtist = if (offlineMode || track.artistId == null) {
-                null
-            } else {
+            onGoArtist = track.artistId?.takeIf { !offlineMode }?.let { artistId ->
                 {
                     detailStack = detailStack + Detail.ArtistDetail(
                         Artist(
-                            id = track.artistId,
+                            id = artistId,
                             name = track.artist ?: "",
                         ),
                     )
                 }
             },
-            onGoAlbum = if (offlineMode || track.albumId == null) {
-                null
-            } else {
+            onGoAlbum = track.albumId?.takeIf { !offlineMode }?.let { albumId ->
                 {
                     detailStack = detailStack + Detail.AlbumDetail(
                         Album(
-                            id = track.albumId,
+                            id = albumId,
                             name = track.album ?: "",
                             artist = track.artist,
                             artistId = track.artistId,

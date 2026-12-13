@@ -419,7 +419,7 @@ fun PlaylistsScreen(
                     }
                 }
                 else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    gridItems(displayed, key = { it.id }) { playlist ->
+                    items(displayed, key = { it.id }) { playlist ->
                         PlaylistRow(
                             session = session,
                             playlist = playlist,
@@ -993,6 +993,10 @@ fun PlaylistDetailScreen(
             ),
         )
     }
+    val playlistListState = rememberLazyListState()
+    val playlistCollapsed =
+        playlistListState.firstVisibleItemIndex > 0 ||
+            playlistListState.firstVisibleItemScrollOffset > 120
     // Local order while dragging; committed on drag end.
     var dragOrder by remember(session, playlist.id) {
         mutableStateOf<List<Track>?>(null)
@@ -1186,11 +1190,12 @@ fun PlaylistDetailScreen(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        if (!current.playlist.comment.isNullOrBlank() &&
+                        val playlistComment = current.playlist.comment
+                        if (!playlistComment.isNullOrBlank() &&
                             !playlistCollapsed
                         ) {
                             Text(
-                                text = current.playlist.comment,
+                                text = playlistComment,
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.padding(top = 4.dp),
                             )

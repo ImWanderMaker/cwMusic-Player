@@ -451,9 +451,9 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun applyAudioSettings() {
         val player = mediaSession?.player ?: return
-        (player as? ExoPlayer)?.setMaxSeekToPreviousPositionMs(
-            if (SettingsStore(this).previousAlways) 0L else 3_000L,
-        )
+        // maxSeekToPreviousPositionMs is builder-only in
+        // Media3 1.5.1; it is applied when the player is
+        // created and in the controller's previous() logic.
         val tracks = (0 until player.mediaItemCount).map {
             mediaItemToTrack(player.getMediaItemAt(it))
         }
