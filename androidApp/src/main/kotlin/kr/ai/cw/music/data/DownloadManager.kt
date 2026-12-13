@@ -761,6 +761,59 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_EQ_USER_PRESETS, array.toString()).apply()
     }
 
+
+    /** Home section order/visibility (spec category 10, phase 8). */
+    var homeSections: List<HomeSectionConfig>
+        get() = parseHomeSections(prefs.getString(KEY_HOME_SECTIONS, null))
+        set(value) {
+            prefs.edit()
+                .putString(KEY_HOME_SECTIONS, serializeHomeSections(value))
+                .apply()
+        }
+
+    /**
+     * External lyrics opt-in (spec 9.9): null means the user has
+     * not been asked yet (first lyrics screen asks), true/false
+     * is the remembered choice. No external request is made
+     * while this is not true.
+     */
+    var externalLyricsChoice: Boolean?
+        get() = when (prefs.getInt(KEY_EXTERNAL_LYRICS, -1)) {
+            1 -> true
+            0 -> false
+            else -> null
+        }
+        set(value) {
+            prefs.edit()
+                .putInt(
+                    KEY_EXTERNAL_LYRICS,
+                    when (value) {
+                        true -> 1
+                        false -> 0
+                        null -> -1
+                    },
+                )
+                .apply()
+        }
+
+    /** Hidden developer mode (spec 9.6): version tapped 7 times. */
+    var developerMode: Boolean
+        get() = prefs.getBoolean(KEY_DEVELOPER_MODE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_DEVELOPER_MODE, value).apply()
+            if (!value) {
+                // Turning it off stops detailed recording (spec 9.6).
+                detailedLogEnabled = false
+            }
+        }
+
+    /** Detailed diagnostic recording toggle (spec 9.6). */
+    var detailedLogEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DETAILED_LOG, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_DETAILED_LOG, value).apply()
+        }
+
     fun pendingScrobbles(): List<PendingScrobble> {
         val raw = prefs.getString(KEY_PENDING_SCROBBLES, null)
             ?: return emptyList()
@@ -819,5 +872,9 @@ class SettingsStore(context: Context) {
         const val KEY_DOWNLOAD_LOCATION = "download_location"
         const val KEY_CACHE_ENABLED = "cache_enabled"
         const val KEY_CACHE_LIMIT_GB = "cache_limit_gb"
+        const val KEY_HOME_SECTIONS = "home_sections"
+        const val KEY_EXTERNAL_LYRICS = "external_lyrics_choice"
+        const val KEY_DEVELOPER_MODE = "developer_mode"
+        const val KEY_DETAILED_LOG = "detailed_log"
     }
 }

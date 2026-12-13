@@ -78,6 +78,16 @@ object Backup {
                 .put("downloadLocation", settings.downloadLocation.name)
                 .put("cacheEnabled", settings.cacheEnabled)
                 .put("cacheLimitGb", settings.cacheLimitGb)
+                // Home configuration (spec 9.2) and the external
+                // lyrics opt-in choice; no lyrics content itself.
+                .put(
+                    "homeSections",
+                    serializeHomeSections(settings.homeSections),
+                )
+                .put(
+                    "externalLyrics",
+                    settings.externalLyricsChoice ?: JSONObject.NULL,
+                )
                 .put("replayGainMode", audio.replayGainMode.name)
                 .put(
                     "eq",
@@ -257,6 +267,13 @@ object Backup {
         }
         if (obj.has("cacheLimitGb")) {
             settings.cacheLimitGb = obj.optInt("cacheLimitGb")
+        }
+        if (obj.has("homeSections")) {
+            settings.homeSections =
+                parseHomeSections(obj.optString("homeSections"))
+        }
+        if (obj.has("externalLyrics") && !obj.isNull("externalLyrics")) {
+            settings.externalLyricsChoice = obj.optBoolean("externalLyrics")
         }
 
         val current = settings.audioSettings

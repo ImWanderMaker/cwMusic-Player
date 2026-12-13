@@ -1,6 +1,8 @@
 package kr.ai.cw.music.playback
 
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -59,6 +61,53 @@ class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client: NavidromeClient by lazy { createNavidromeClient() }
     private var lastSearchQuery: String? = null
+
+    // Sleep timer / A-B repeat (spec section 3, phase 8). Owned by
+    // the service so they fire while the app is backgrounded.
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var sleepEndsAtMs: Long = 0L
+    private var sleepAtTrackEnd: Boolean = false
+    private var abStartMs: Long = -1L
+    private var abEndMs: Long = -1L
+    private val playbackTick = object : Runnable {
+        override fun run() {
+            tickPlaybackExtras()
+            if (sleepEndsAtMs > 0L || sleepAtTrackEnd ||
+                (abStartMs >= 0L && abEndMs > abStartMs)
+            ) {
+                mainHandler.postDelayed(this, 250L)
+            }
+        }
+    }
+
+    private fun schedulePlaybackTick() {
+        mainHandler.removeCallbacks(playbackTick)
+        mainHandler.postDelayed(playbackTick, 250L)
+    }
+
+    private fun tickPlaybackExtras() {
+        val player = mediaSession?.player ?: return
+        if (sleepEndsAtMs > 0L &&
+            System.currentTimeMillis() >= sleepEndsAtMs
+        ) {
+            sleepEndsAtMs = 0L
+            player.pause()
+            publishWidgetState()
+        }
+        if (sleepAtTrackEnd && player.isPlaying) {
+            val duration = player.duration
+            if (duration > 0L && duration - player.currentPosition <= 350L) {
+                sleepAtTrackEnd = false
+                player.pause()
+                publishWidgetState()
+            }
+        }
+        if (abStartMs >= 0L && abEndMs > abStartMs &&
+            player.currentPosition >= abEndMs
+        ) {
+            player.seekTo(abStartMs)
+        }
+    }
     private var lastSearchTracks: List<Track> = emptyList()
 
     override fun onCreate() {
@@ -111,8 +160,24 @@ class PlaybackService : MediaLibraryService() {
         flags: Int,
         startId: Int,
     ): Int {
-        if (intent?.action == ACTION_APPLY_AUDIO) {
-            applyAudioSettings()
+        when (intent?.action) {
+            ACTION_APPLY_AUDIO -> applyAudioSettings()
+            ACTION_SLEEP_TIMER -> {
+                val minutes = intent.getIntExtra(EXTRA_SLEEP_MINUTES, 0)
+                sleepEndsAtMs = if (minutes > 0) {
+                    System.currentTimeMillis() + minutes * 60_000L
+                } else {
+                    0L
+                }
+                sleepAtTrackEnd =
+                    intent.getBooleanExtra(EXTRA_SLEEP_AT_TRACK_END, false)
+                schedulePlaybackTick()
+            }
+            ACTION_AB_REPEAT -> {
+                abStartMs = intent.getLongExtra(EXTRA_AB_START_MS, -1L)
+                abEndMs = intent.getLongExtra(EXTRA_AB_END_MS, -1L)
+                schedulePlaybackTick()
+            }
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -127,6 +192,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(playbackTick)
         effects?.release()
         effects = null
         mediaSession?.run {
@@ -637,6 +703,14 @@ class PlaybackService : MediaLibraryService() {
     companion object {
         const val ACTION_APPLY_AUDIO =
             "kr.ai.cw.music.playback.APPLY_AUDIO_SETTINGS"
+        const val ACTION_SLEEP_TIMER =
+            "kr.ai.cw.music.playback.SLEEP_TIMER"
+        const val ACTION_AB_REPEAT =
+            "kr.ai.cw.music.playback.AB_REPEAT"
+        const val EXTRA_SLEEP_MINUTES = "sleep_minutes"
+        const val EXTRA_SLEEP_AT_TRACK_END = "sleep_at_track_end"
+        const val EXTRA_AB_START_MS = "ab_start_ms"
+        const val EXTRA_AB_END_MS = "ab_end_ms"
         private const val ROOT_ID = "root"
         private const val CAT_NEWEST = "cat:newest"
         private const val CAT_RECENT = "cat:recent"

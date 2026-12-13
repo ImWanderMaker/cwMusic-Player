@@ -42,6 +42,7 @@ import kr.ai.cw.music.data.SavedAccount
 import kr.ai.cw.music.data.AudioSettings
 import kr.ai.cw.music.data.Backup
 import kr.ai.cw.music.data.DownloadLocation
+import kr.ai.cw.music.data.defaultHomeSections
 import kr.ai.cw.music.data.SettingsStore
 import kr.ai.cw.music.data.UserEqPreset
 import kr.ai.cw.music.playback.PlaybackController
@@ -147,6 +148,16 @@ private fun AppContent(
     }
     var cacheEnabled by remember { mutableStateOf(settingsStore.cacheEnabled) }
     var cacheLimitGb by remember { mutableStateOf(settingsStore.cacheLimitGb) }
+    var homeSections by remember { mutableStateOf(settingsStore.homeSections) }
+    var externalLyricsChoice by remember {
+        mutableStateOf(settingsStore.externalLyricsChoice)
+    }
+    var developerMode by remember {
+        mutableStateOf(settingsStore.developerMode)
+    }
+    var detailedLogEnabled by remember {
+        mutableStateOf(settingsStore.detailedLogEnabled)
+    }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var playlistRefresh by remember { mutableStateOf(0) }
@@ -535,6 +546,8 @@ private fun AppContent(
                 downloadLocation = settingsStore.downloadLocation
                 cacheEnabled = settingsStore.cacheEnabled
                 cacheLimitGb = settingsStore.cacheLimitGb
+                homeSections = settingsStore.homeSections
+                externalLyricsChoice = settingsStore.externalLyricsChoice
                 playback.applyAudioSettings()
                 buildString {
                     append("복원이 끝났습니다. ")
@@ -558,6 +571,82 @@ private fun AppContent(
                     }
                 }
             },
+            homeSections = homeSections,
+            onHomeSectionsChange = { updated ->
+                homeSections = updated
+                settingsStore.homeSections = updated
+            },
+            externalLyricsChoice = externalLyricsChoice,
+            onExternalLyricsChoiceChange = { enabled ->
+                externalLyricsChoice = enabled
+                settingsStore.externalLyricsChoice = enabled
+            },
+            developerMode = developerMode,
+            onDeveloperModeChange = { enabled ->
+                developerMode = enabled
+                settingsStore.developerMode = enabled
+                if (!enabled) detailedLogEnabled = false
+            },
+            detailedLogEnabled = detailedLogEnabled,
+            onDetailedLogChange = { enabled ->
+                detailedLogEnabled = enabled
+                settingsStore.detailedLogEnabled = enabled
+            },
+            diagnostics = buildDiagnostics(
+                context = context,
+                serverName = session.server.name,
+                serverKind = session.server.kind.name,
+                offlineMode = offlineMode,
+                playback = playback,
+                downloadCount = downloadManager.downloads.size,
+                detailedLogEnabled = detailedLogEnabled,
+            ),
+            onResetCategory = { categoryName ->
+                // Per-category reset (spec 9.1): settings only,
+                // never accounts/downloads/server data.
+                when (categoryName) {
+                    "PLAYBACK" -> {
+                        streamQualityKbps = 0
+                        settingsStore.streamQualityKbps = 0
+                    }
+                    "AUDIO" -> {
+                        audioSettings = AudioSettings()
+                        settingsStore.audioSettings = audioSettings
+                        playback.applyAudioSettings()
+                    }
+                    "OFFLINE" -> {
+                        offlineMode = false
+                        settingsStore.offlineMode = false
+                        downloadLocation = DownloadLocation.APP_PRIVATE
+                        settingsStore.downloadLocation = downloadLocation
+                    }
+                    "STORAGE" -> {
+                        cacheEnabled = true
+                        settingsStore.cacheEnabled = true
+                        cacheLimitGb = 5
+                        settingsStore.cacheLimitGb = 5
+                    }
+                    "THEME" -> {
+                        onThemeModeChange(ThemeMode.SYSTEM)
+                        onAccentPresetChange(AccentPreset.ORANGE)
+                    }
+                    "HOME" -> {
+                        homeSections = defaultHomeSections()
+                        settingsStore.homeSections = homeSections
+                    }
+                    "LYRICS" -> {
+                        externalLyricsChoice = false
+                        settingsStore.externalLyricsChoice = false
+                    }
+                    "DEVELOPER" -> {
+                        detailedLogEnabled = false
+                        settingsStore.detailedLogEnabled = false
+                        developerMode = false
+                        settingsStore.developerMode = false
+                    }
+                }
+                statusMessage = "설정을 기본값으로 초기화했습니다."
+            },
             onBack = { showSettings = false },
         )
         return
@@ -578,6 +667,11 @@ private fun AppContent(
             session = session,
             playback = playback,
             offlineMode = offlineMode,
+            externalLyricsChoice = externalLyricsChoice,
+            onExternalLyricsChoiceChange = { enabled ->
+                externalLyricsChoice = enabled
+                settingsStore.externalLyricsChoice = enabled
+            },
             onBack = { showPlayer = false },
             onOpenQueue = { showQueue = true },
         )
@@ -721,6 +815,7 @@ private fun AppContent(
                     )
                     tab == Tab.HOME -> HomeScreen(
                         session = session,
+                        sections = homeSections,
                         onAlbumClick = { album ->
                             detailStack = listOf(Detail.AlbumDetail(album))
                         },
@@ -841,4 +936,41 @@ private fun MiniPlayer(
                 .padding(top = 8.dp),
         )
     }
+}
+
+/**
+ * Developer diagnostics (spec 9.6): app/OS/device, server kind,
+ * playback and storage state. No password, token or stream/cover
+ * URL is ever included.
+ */
+private fun buildDiagnostics(
+    context: android.content.Context,
+    serverName: String,
+    serverKind: String,
+    offlineMode: Boolean,
+    playback: PlaybackController,
+    downloadCount: Int,
+    detailedLogEnabled: Boolean,
+): String {
+    val versionName = try {
+        context.packageManager
+            .getPackageInfo(context.packageName, 0).versionName ?: "?"
+    } catch (e: Exception) {
+        "?"
+    }
+    val track = playback.currentTrack
+    return listOf(
+        "앱: cwMusic Player " + versionName,
+        "Android: " + Build.VERSION.RELEASE +
+            " (API " + Build.VERSION.SDK_INT + ")",
+        "기기: " + Build.MANUFACTURER + " " + Build.MODEL,
+        "서버: " + serverName + " (" + serverKind + ")",
+        "오프라인 모드: " + if (offlineMode) "켜짐" else "꺼짐",
+        "재생 상태: " + if (playback.isPlaying) "재생 중" else "일시정지/정지",
+        "현재 곡: " + (track?.title ?: "없음"),
+        "대기열: " + playback.queue.size + "곡",
+        "재생 속도: " + playback.playbackSpeed + "x",
+        "다운로드 등록: " + downloadCount + "곡",
+        "상세 기록: " + if (detailedLogEnabled) "켜짐" else "꺼짐",
+    ).joinToString("\n")
 }

@@ -69,6 +69,20 @@ class PlaybackController(context: Context) {
         private set
     var repeatMode: RepeatMode by mutableStateOf(RepeatMode.OFF)
         private set
+    /** Playback speed 0.5-2x (spec section 3). */
+    var playbackSpeed: Float by mutableStateOf(1f)
+        private set
+    /** Sleep timer end (epoch ms); 0 = no timed sleep (spec 3). */
+    var sleepTimerEndsAtMs: Long by mutableLongStateOf(0L)
+        private set
+    /** Sleep when the current track ends (spec section 3). */
+    var sleepAtTrackEnd: Boolean by mutableStateOf(false)
+        private set
+    /** A-B repeat points in ms; null until set (spec section 3). */
+    var abStartMs: Long? by mutableStateOf(null)
+        private set
+    var abEndMs: Long? by mutableStateOf(null)
+        private set
 
     val currentTrack: Track?
         get() = queue.getOrNull(currentIndex)
@@ -97,6 +111,12 @@ class PlaybackController(context: Context) {
 
         override fun onRepeatModeChanged(mode: Int) {
             repeatMode = mode.toRepeatMode()
+        }
+
+        override fun onPlaybackParametersChanged(
+            playbackParameters: androidx.media3.common.PlaybackParameters,
+        ) {
+            playbackSpeed = playbackParameters.speed
         }
     }
 
@@ -150,6 +170,7 @@ class PlaybackController(context: Context) {
         isPlaying = player.isPlaying
         shuffleEnabled = player.shuffleModeEnabled
         repeatMode = player.repeatMode.toRepeatMode()
+        playbackSpeed = player.playbackParameters.speed
         refreshDuration()
     }
 
@@ -282,6 +303,93 @@ class PlaybackController(context: Context) {
             RepeatMode.ONE -> Player.REPEAT_MODE_ONE
         }
         withController { player -> player.repeatMode = target }
+    }
+
+
+    /** Sets playback speed, clamped to the spec range 0.5-2x. */
+    fun setPlaybackSpeed(speed: Float) {
+        val target = speed.coerceIn(0.5f, 2f)
+        playbackSpeed = target
+        withController { player -> player.setPlaybackSpeed(target) }
+    }
+
+    /**
+     * Sleep timer (spec section 3): pause after [minutes], at the
+     * current track's end, or cancel with both off. The service
+     * owns the actual timer so it fires while backgrounded.
+     */
+    fun setSleepTimer(minutes: Int?, atTrackEnd: Boolean) {
+        sleepAtTrackEnd = atTrackEnd
+        sleepTimerEndsAtMs = if (minutes != null && minutes > 0) {
+            System.currentTimeMillis() + minutes * 60_000L
+        } else {
+            0L
+        }
+        sendServiceCommand(PlaybackService.ACTION_SLEEP_TIMER) { intent ->
+            intent.putExtra(
+                PlaybackService.EXTRA_SLEEP_MINUTES,
+                minutes ?: 0,
+            )
+            intent.putExtra(
+                PlaybackService.EXTRA_SLEEP_AT_TRACK_END,
+                atTrackEnd,
+            )
+        }
+    }
+
+    fun cancelSleepTimer() = setSleepTimer(minutes = null, atTrackEnd = false)
+
+    /**
+     * A-B repeat (spec section 3): first call sets A at the
+     * current position, second sets B (must be after A, else B is
+     * ignored), third clears. The service loops playback.
+     */
+    fun cycleAbRepeat() {
+        refreshPosition()
+        val start = abStartMs
+        val end = abEndMs
+        when {
+            start == null -> {
+                abStartMs = positionMs
+                abEndMs = null
+            }
+            end == null -> {
+                if (positionMs > start) {
+                    abEndMs = positionMs
+                    sendAbRepeat(start, positionMs)
+                }
+            }
+            else -> clearAbRepeat()
+        }
+    }
+
+    fun clearAbRepeat() {
+        abStartMs = null
+        abEndMs = null
+        sendAbRepeat(-1L, -1L)
+    }
+
+    private fun sendAbRepeat(startMs: Long, endMs: Long) {
+        sendServiceCommand(PlaybackService.ACTION_AB_REPEAT) { intent ->
+            intent.putExtra(PlaybackService.EXTRA_AB_START_MS, startMs)
+            intent.putExtra(PlaybackService.EXTRA_AB_END_MS, endMs)
+        }
+    }
+
+    private fun sendServiceCommand(
+        action: String,
+        fill: (Intent) -> Unit,
+    ) {
+        try {
+            appContext.startService(
+                Intent(appContext, PlaybackService::class.java)
+                    .setAction(action)
+                    .also(fill),
+            )
+        } catch (e: Exception) {
+            // Service not startable; UI state still reflects the
+            // request and it can be re-issued while playing.
+        }
     }
 
     /** Reflect a favorite toggle in the local queue copy. */

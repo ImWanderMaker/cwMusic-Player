@@ -50,6 +50,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kr.ai.cw.music.data.DownloadLocation
+import kr.ai.cw.music.data.ExternalLyricsStore
+import kr.ai.cw.music.data.HomeSectionConfig
 import kr.ai.cw.music.data.SavedAccount
 import kr.ai.cw.music.playback.StreamCache
 import kr.ai.cw.music.data.ThemeMode
@@ -67,14 +69,19 @@ private enum class SettingsCategory(
     STORAGE("저장 공간 및 캐시", "스트리밍 캐시 용량·삭제", "저장 공간 캐시 용량 상한 삭제 비우기 스트리밍"),
     BACKUP("백업 및 복원", "설정 JSON 내보내기·가져오기", "백업 복원 내보내기 가져오기 JSON 설정"),
     THEME("화면 및 테마", "테마·강조색", "화면 테마 블랙 화이트 시스템 강조색 포인트 색상"),
-    LYRICS("가사", "외부 가사 검색", "가사 외부 검색 동기"),
+    HOME("홈 화면", "섹션 표시·순서", "홈 화면 섹션 표시 숨김 순서 최근 추가 재생 랜덤 즐겨찾기"),
+    LYRICS("가사", "외부 가사 검색", "가사 외부 검색 동기 LRCLIB"),
+    DEVELOPER("개발자 옵션", "진단 정보", "개발자 옵션 진단 로그 디버그"),
     INFO("앱 정보", "버전·라이선스", "앱 정보 버전 라이선스 GPL GitHub cwMusic Player"),
 }
 
 /**
- * Settings (spec 9.1, phase 5 subset): searchable category list,
- * only categories whose items actually work. The full 17
- * categories and per-category reset are later phases.
+ * Settings (spec 9.1): searchable category list, only categories
+ * whose items actually work, each with per-category reset to
+ * defaults (phase 8). Reset touches settings only, never
+ * accounts, downloads or server data (spec 9.1/9.12). The
+ * developer category stays hidden until developer mode is on
+ * (spec 9.6). The full 17 categories are still a later phase.
  */
 @Composable
 fun SettingsScreen(
@@ -104,6 +111,16 @@ fun SettingsScreen(
     onCacheLimitGbChange: (Int) -> Unit,
     onExportBackup: () -> String,
     onImportBackup: (String) -> String,
+    homeSections: List<HomeSectionConfig>,
+    onHomeSectionsChange: (List<HomeSectionConfig>) -> Unit,
+    externalLyricsChoice: Boolean?,
+    onExternalLyricsChoiceChange: (Boolean) -> Unit,
+    developerMode: Boolean,
+    onDeveloperModeChange: (Boolean) -> Unit,
+    detailedLogEnabled: Boolean,
+    onDetailedLogChange: (Boolean) -> Unit,
+    diagnostics: String,
+    onResetCategory: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
@@ -125,6 +142,7 @@ fun SettingsScreen(
             )
         }
 
+        Box(modifier = Modifier.weight(1f)) {
         when (category) {
             null -> {
                 OutlinedTextField(
@@ -138,10 +156,13 @@ fun SettingsScreen(
                 )
                 val needle = query.trim().lowercase()
                 val visible = SettingsCategory.entries.filter { item ->
-                    needle.isEmpty() ||
+                    // Developer options hidden until enabled (9.6),
+                    // including from search results.
+                    (item != SettingsCategory.DEVELOPER || developerMode) &&
+                        (needle.isEmpty() ||
                         item.title.lowercase().contains(needle) ||
                         item.summary.lowercase().contains(needle) ||
-                        item.keywords.lowercase().contains(needle)
+                        item.keywords.lowercase().contains(needle))
                 }
                 if (visible.isEmpty()) {
                     MessageBox("검색 결과가 없습니다.")
@@ -208,17 +229,274 @@ fun SettingsScreen(
                 accentPreset = accentPreset,
                 onAccentPresetChange = onAccentPresetChange,
             )
-            SettingsCategory.LYRICS -> Column {
-                SectionTitle("가사")
+            SettingsCategory.HOME -> HomeSettings(
+                homeSections = homeSections,
+                onHomeSectionsChange = onHomeSectionsChange,
+            )
+            SettingsCategory.LYRICS -> LyricsSettings(
+                externalLyricsChoice = externalLyricsChoice,
+                onExternalLyricsChoiceChange = onExternalLyricsChoiceChange,
+            )
+            SettingsCategory.DEVELOPER -> DeveloperSettings(
+                detailedLogEnabled = detailedLogEnabled,
+                onDetailedLogChange = onDetailedLogChange,
+                diagnostics = diagnostics,
+                onDisableDeveloperMode = {
+                    onDeveloperModeChange(false)
+                    category = null
+                },
+            )
+            SettingsCategory.INFO -> AppInfoSettings(
+                developerMode = developerMode,
+                onEnableDeveloperMode = { onDeveloperModeChange(true) },
+            )
+        }
+        }
+        val currentCategory = category
+        if (currentCategory != null &&
+            currentCategory != SettingsCategory.ACCOUNT &&
+            currentCategory != SettingsCategory.BACKUP &&
+            currentCategory != SettingsCategory.INFO
+        ) {
+            CategoryResetButton(
+                categoryTitle = currentCategory.title,
+                onReset = { onResetCategory(currentCategory.name) },
+            )
+        }
+    }
+}
+
+/** Per-category reset to defaults with confirmation (spec 9.1). */
+@Composable
+private fun CategoryResetButton(
+    categoryTitle: String,
+    onReset: () -> Unit,
+) {
+    var confirm by remember { mutableStateOf(false) }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("기본값으로 초기화") },
+            text = {
                 Text(
-                    text = "서버 가사(동기 가사 우선)를 전체 플레이어에서 " +
-                        "표시합니다. 외부 가사 검색은 사용자 선택 기능이라 " +
-                        "아직 제공하지 않습니다.",
+                    categoryTitle + " 설정을 기본값으로 되돌릴까요? " +
+                        "계정·다운로드 파일·서버 데이터는 삭제되지 않습니다.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirm = false
+                        onReset()
+                    },
+                ) { Text("초기화") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirm = false }) { Text("취소") }
+            },
+        )
+    }
+    TextButton(
+        onClick = { confirm = true },
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+    ) { Text("이 분류 기본값으로 초기화") }
+}
+
+/**
+ * Home sections (spec category 10, phase 8): show/hide and
+ * reorder with up/down buttons; applied immediately.
+ */
+@Composable
+private fun HomeSettings(
+    homeSections: List<HomeSectionConfig>,
+    onHomeSectionsChange: (List<HomeSectionConfig>) -> Unit,
+) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "home-title") { SectionTitle("홈 섹션") }
+        item(key = "home-note") {
+            Text(
+                text = "표시할 섹션과 순서를 정합니다. 변경은 홈에 " +
+                    "바로 적용됩니다.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        items(homeSections, key = { it.section.name }) { entry ->
+            val index = homeSections.indexOf(entry)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = entry.section.title,
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    enabled = index > 0,
+                    onClick = {
+                        val updated = homeSections.toMutableList()
+                        updated.removeAt(index)
+                        updated.add(index - 1, entry)
+                        onHomeSectionsChange(updated)
+                    },
+                ) { Text("↑") }
+                TextButton(
+                    enabled = index < homeSections.lastIndex,
+                    onClick = {
+                        val updated = homeSections.toMutableList()
+                        updated.removeAt(index)
+                        updated.add(index + 1, entry)
+                        onHomeSectionsChange(updated)
+                    },
+                ) { Text("↓") }
+                Switch(
+                    checked = entry.visible,
+                    onCheckedChange = { visible ->
+                        onHomeSectionsChange(
+                            homeSections.map {
+                                if (it.section == entry.section) {
+                                    it.copy(visible = visible)
+                                } else {
+                                    it
+                                }
+                            },
+                        )
+                    },
                 )
             }
-            SettingsCategory.INFO -> AppInfoSettings()
+        }
+    }
+}
+
+/**
+ * Lyrics settings (spec 9.9, phase 8): external search opt-in
+ * with provider/privacy notice, cache and hidden-track reset.
+ */
+@Composable
+private fun LyricsSettings(
+    externalLyricsChoice: Boolean?,
+    onExternalLyricsChoiceChange: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val store = remember { ExternalLyricsStore(context) }
+    var blockedCount by remember { mutableStateOf(store.blockedCount()) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    Column {
+        SectionTitle("가사")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "외부 가사 검색",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = "서버에 동기 가사가 없을 때 LRCLIB에서 " +
+                        "찾습니다. 곡 제목·아티스트·앨범·길이만 " +
+                        "전송되며, 계정 정보는 보내지 않습니다. " +
+                        "결과는 30일간 기기에만 캐시됩니다. 끄면 " +
+                        "캐시된 외부 가사도 표시하지 않습니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Switch(
+                checked = externalLyricsChoice == true,
+                onCheckedChange = onExternalLyricsChoiceChange,
+            )
+        }
+        Text(
+            text = "선택 순서: 서버 동기 가사 → 외부 동기 가사 → " +
+                "서버 일반 가사 → 외부 일반 가사. 오프라인에서는 " +
+                "외부 조회를 하지 않습니다.",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        TextButton(
+            onClick = {
+                store.clearCache()
+                message = "외부 가사 캐시를 삭제했습니다."
+            },
+            modifier = Modifier.padding(horizontal = 8.dp),
+        ) { Text("외부 가사 캐시 삭제") }
+        if (blockedCount > 0) {
+            TextButton(
+                onClick = {
+                    store.clearBlocked()
+                    blockedCount = 0
+                    message = "숨긴 곡의 외부 가사 차단을 해제했습니다."
+                },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) { Text("잘못된 가사로 숨긴 곡 ${blockedCount}개 차단 해제") }
+        }
+        message?.let { text ->
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Developer options (spec 9.6, phase 8 minimum): diagnostics
+ * without secrets, detailed-log toggle, turn developer mode off.
+ * ZIP report export is a later phase (TODO).
+ */
+@Composable
+private fun DeveloperSettings(
+    detailedLogEnabled: Boolean,
+    onDetailedLogChange: (Boolean) -> Unit,
+    diagnostics: String,
+    onDisableDeveloperMode: () -> Unit,
+) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "dev-title") { SectionTitle("개발자 옵션") }
+        item(key = "dev-log-toggle") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "상세 기록",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "진단용 상세 기록을 켭니다. 비밀번호와 " +
+                            "인증 토큰은 기록하지 않습니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(
+                    checked = detailedLogEnabled,
+                    onCheckedChange = onDetailedLogChange,
+                )
+            }
+        }
+        item(key = "dev-diagnostics-title") { SectionTitle("진단 정보") }
+        item(key = "dev-diagnostics") {
+            Text(
+                text = diagnostics,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        item(key = "dev-disable") {
+            TextButton(
+                onClick = onDisableDeveloperMode,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) { Text("개발자 모드 끄기") }
         }
     }
 }
@@ -690,9 +968,18 @@ private fun BackupSettings(
     }
 }
 
-/** App info (spec 9.1 category 16): version, GitHub, license. */
+/**
+ * App info (spec 9.1 category 16): version, GitHub, license.
+ * Tapping the version 7 times enables developer mode (spec 9.6);
+ * fewer taps keep it hidden.
+ */
 @Composable
-private fun AppInfoSettings() {
+private fun AppInfoSettings(
+    developerMode: Boolean,
+    onEnableDeveloperMode: () -> Unit,
+) {
+    var versionTaps by remember { mutableStateOf(0) }
+    var devMessage by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val versionName = remember {
@@ -706,7 +993,21 @@ private fun AppInfoSettings() {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "info-title") { SectionTitle("앱 정보") }
         item(key = "info-version") {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Column(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .clickable {
+                        if (!developerMode) {
+                            versionTaps++
+                            if (versionTaps >= 7) {
+                                versionTaps = 0
+                                onEnableDeveloperMode()
+                                devMessage =
+                                    "개발자 옵션이 설정 목록에 표시됩니다."
+                            }
+                        }
+                    },
+            ) {
                 Text(
                     text = "cwMusic Player $versionName",
                     style = MaterialTheme.typography.titleSmall,
@@ -715,6 +1016,18 @@ private fun AppInfoSettings() {
                     text = "Navidrome 클라이언트 음악 플레이어",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                val note = devMessage ?: if (developerMode) {
+                    "개발자 모드가 켜져 있습니다."
+                } else {
+                    null
+                }
+                if (note != null) {
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
         item(key = "info-github") {

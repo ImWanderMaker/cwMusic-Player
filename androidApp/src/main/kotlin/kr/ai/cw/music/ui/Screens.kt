@@ -33,6 +33,9 @@ import kr.ai.cw.music.shared.model.ArtistDetail
 import kr.ai.cw.music.shared.model.Credentials
 import kr.ai.cw.music.shared.model.MusicServer
 import kr.ai.cw.music.shared.model.SearchResults
+import kr.ai.cw.music.data.HomeSection
+import kr.ai.cw.music.data.HomeSectionConfig
+import kr.ai.cw.music.data.defaultHomeSections
 import kr.ai.cw.music.shared.model.Track
 import kr.ai.cw.music.shared.navidrome.NavidromeClient
 import kr.ai.cw.music.shared.navidrome.NavidromeResult
@@ -54,55 +57,57 @@ private sealed interface LoadState<out T> {
     data class Failed(val message: String) : LoadState<Nothing>
 }
 
-private class HomeData(
-    val newest: List<Album>,
-    val recent: List<Album>,
-    val frequent: List<Album>,
-    val random: List<Album>,
-)
-
 /**
- * Home sections (spec section 7, phase 2 subset): recently added,
- * recently played, most played and random albums. Section
- * show/hide/reorder and pull-to-refresh are later phases.
+ * Home sections (spec section 5 / UI-02): visible sections in the
+ * configured order (settings category 10, phase 8). Only visible
+ * sections are fetched; one failing section does not hide the
+ * others. Pull-to-refresh is a later phase.
  */
 @Composable
 fun HomeScreen(
     session: Session,
+    sections: List<HomeSectionConfig> = defaultHomeSections(),
     onAlbumClick: (Album) -> Unit,
 ) {
-    var state by remember(session) { mutableStateOf<LoadState<HomeData>>(LoadState.Loading) }
+    val visibleSections = sections.filter { it.visible }.map { it.section }
+    var state by remember(session, visibleSections) {
+        mutableStateOf<LoadState<Map<HomeSection, List<Album>>>>(LoadState.Loading)
+    }
 
-    LaunchedEffect(session) {
+    LaunchedEffect(session, visibleSections) {
+        if (visibleSections.isEmpty()) {
+            state = LoadState.Ready(emptyMap())
+            return@LaunchedEffect
+        }
         state = LoadState.Loading
         state = try {
             coroutineScope {
-                val newest = async {
-                    session.client.getAlbumList(session.server, session.credentials, AlbumListType.NEWEST, size = 20)
+                val deferred = visibleSections.map { section ->
+                    section to async {
+                        session.client.getAlbumList(
+                            session.server, session.credentials,
+                            section.albumListType, size = 20,
+                        )
+                    }
                 }
-                val recent = async {
-                    session.client.getAlbumList(session.server, session.credentials, AlbumListType.RECENT, size = 20)
+                val results = deferred.map { (section, job) ->
+                    section to job.await()
                 }
-                val frequent = async {
-                    session.client.getAlbumList(session.server, session.credentials, AlbumListType.FREQUENT, size = 20)
-                }
-                val random = async {
-                    session.client.getAlbumList(session.server, session.credentials, AlbumListType.RANDOM, size = 20)
-                }
-                val results = listOf(newest.await(), recent.await(), frequent.await(), random.await())
-                val failure = results.filterIsInstance<NavidromeResult.Failure>().firstOrNull()
-                if (failure != null && results.all { it is NavidromeResult.Failure }) {
+                val failure = results
+                    .map { it.second }
+                    .filterIsInstance<NavidromeResult.Failure>()
+                    .firstOrNull()
+                if (failure != null &&
+                    results.all { it.second is NavidromeResult.Failure }
+                ) {
                     LoadState.Failed(failure.message)
                 } else {
-                    fun albums(result: NavidromeResult<List<Album>>): List<Album> =
-                        (result as? NavidromeResult.Success)?.value ?: emptyList()
                     LoadState.Ready(
-                        HomeData(
-                            newest = albums(results[0]),
-                            recent = albums(results[1]),
-                            frequent = albums(results[2]),
-                            random = albums(results[3]),
-                        ),
+                        results.associate { (section, result) ->
+                            section to
+                                ((result as? NavidromeResult.Success)?.value
+                                    ?: emptyList())
+                        },
                     )
                 }
             }
@@ -117,16 +122,20 @@ fun HomeScreen(
         is LoadState.Failed -> MessageBox(current.message)
         is LoadState.Ready -> {
             val data = current.value
-            if (data.newest.isEmpty() && data.recent.isEmpty() &&
-                data.frequent.isEmpty() && data.random.isEmpty()
-            ) {
+            if (visibleSections.isEmpty()) {
+                MessageBox("표시할 홈 섹션이 없습니다. 설정의 홈 화면에서 켜 주세요.")
+            } else if (data.values.all { it.isEmpty() }) {
                 MessageBox("표시할 앨범이 없습니다.")
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    homeSection(session, "최근 추가", data.newest, onAlbumClick)
-                    homeSection(session, "최근 재생", data.recent, onAlbumClick)
-                    homeSection(session, "최다 재생", data.frequent, onAlbumClick)
-                    homeSection(session, "랜덤 추천", data.random, onAlbumClick)
+                    visibleSections.forEach { section ->
+                        homeSection(
+                            session,
+                            section.title,
+                            data[section].orEmpty(),
+                            onAlbumClick,
+                        )
+                    }
                 }
             }
         }

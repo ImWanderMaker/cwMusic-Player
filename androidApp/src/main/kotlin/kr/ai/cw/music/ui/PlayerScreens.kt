@@ -1,6 +1,7 @@
 package kr.ai.cw.music.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -27,9 +29,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kr.ai.cw.music.data.ExternalLyricsStore
 import kr.ai.cw.music.playback.PlaybackController
 import kr.ai.cw.music.playback.RepeatMode
 import kr.ai.cw.music.shared.model.Lyrics
@@ -53,6 +57,8 @@ fun FullPlayerScreen(
     session: Session,
     playback: PlaybackController,
     offlineMode: Boolean = false,
+    externalLyricsChoice: Boolean? = false,
+    onExternalLyricsChoiceChange: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onOpenQueue: () -> Unit,
 ) {
@@ -87,6 +93,8 @@ fun FullPlayerScreen(
                 track = track,
                 playback = playback,
                 offlineMode = offlineMode,
+                externalLyricsChoice = externalLyricsChoice,
+                onExternalLyricsChoiceChange = onExternalLyricsChoiceChange,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(300.dp)
@@ -246,15 +254,166 @@ fun FullPlayerScreen(
             }
             TextButton(onClick = onOpenQueue) { Text("대기열") }
         }
+
+        PlaybackExtrasRow(playback = playback)
     }
 }
 
+/**
+ * Sleep timer, playback speed and A-B repeat (spec section 3,
+ * phase 8), operated from the full player.
+ */
+@Composable
+private fun PlaybackExtrasRow(playback: PlaybackController) {
+    var showSleepDialog by remember { mutableStateOf(false) }
+    var showSpeedDialog by remember { mutableStateOf(false) }
+
+    if (showSleepDialog) {
+        AlertDialog(
+            onDismissRequest = { showSleepDialog = false },
+            title = { Text("수면 타이머") },
+            text = {
+                Column {
+                    listOf(5, 10, 15, 30, 45, 60).forEach { minutes ->
+                        TextButton(
+                            onClick = {
+                                playback.setSleepTimer(minutes, false)
+                                showSleepDialog = false
+                            },
+                        ) { Text("${minutes}분 후 정지") }
+                    }
+                    TextButton(
+                        onClick = {
+                            playback.setSleepTimer(null, true)
+                            showSleepDialog = false
+                        },
+                    ) { Text("현재 곡이 끝나면 정지") }
+                    TextButton(
+                        onClick = {
+                            playback.cancelSleepTimer()
+                            showSleepDialog = false
+                        },
+                    ) { Text("끄기") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSleepDialog = false }) {
+                    Text("닫기")
+                }
+            },
+        )
+    }
+    if (showSpeedDialog) {
+        AlertDialog(
+            onDismissRequest = { showSpeedDialog = false },
+            title = { Text("재생 속도") },
+            text = {
+                Column {
+                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+                        .forEach { speed ->
+                            TextButton(
+                                onClick = {
+                                    playback.setPlaybackSpeed(speed)
+                                    showSpeedDialog = false
+                                },
+                            ) {
+                                Text(
+                                    text = formatSpeed(speed) +
+                                        if (playback.playbackSpeed == speed) {
+                                            " ✓"
+                                        } else {
+                                            ""
+                                        },
+                                )
+                            }
+                        }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSpeedDialog = false }) {
+                    Text("닫기")
+                }
+            },
+        )
+    }
+
+    val sleepActive = playback.sleepAtTrackEnd ||
+        playback.sleepTimerEndsAtMs > System.currentTimeMillis()
+    val sleepLabel = when {
+        playback.sleepAtTrackEnd -> "수면 · 곡 종료"
+        playback.sleepTimerEndsAtMs > System.currentTimeMillis() -> {
+            val remainMin = (
+                (playback.sleepTimerEndsAtMs - System.currentTimeMillis() +
+                    59_999L) / 60_000L
+                ).coerceAtLeast(1L)
+            "수면 · ${remainMin}분"
+        }
+        else -> "수면"
+    }
+    val abLabel = when {
+        playback.abStartMs != null && playback.abEndMs != null ->
+            "A-B ${formatPosition(playback.abStartMs ?: 0L)}-" +
+                formatPosition(playback.abEndMs ?: 0L)
+        playback.abStartMs != null ->
+            "A ${formatPosition(playback.abStartMs ?: 0L)} · B 설정"
+        else -> "A-B 반복"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        TextButton(onClick = { showSleepDialog = true }) {
+            Text(
+                text = sleepLabel,
+                color = if (sleepActive) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+        TextButton(onClick = { showSpeedDialog = true }) {
+            Text(
+                text = "속도 " + formatSpeed(playback.playbackSpeed),
+                color = if (playback.playbackSpeed != 1f) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+        TextButton(onClick = { playback.cycleAbRepeat() }) {
+            Text(
+                text = abLabel,
+                color = if (playback.abStartMs != null) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+    }
+}
+
+private fun formatSpeed(speed: Float): String =
+    if (speed == speed.toInt().toFloat()) {
+        "${speed.toInt()}x"
+    } else {
+        "${speed}x"
+    }
+
 
 /**
- * Lyrics panel (spec UI-02/9.9): synced lyrics highlight the
- * current line (accent, larger) and auto-scroll to it; tapping a
- * synced line seeks there. Plain lyrics are a manual-scroll list.
- * Offline shows no network fetch (embedded lyrics are TODO).
+ * Lyrics panel (spec UI-02/9.9). Priority (spec 9.9): server
+ * synced, external synced, server plain, external plain.
+ * Embedded lyrics are not extracted yet (TODO), so those steps
+ * are skipped. External lyrics are opt-in: the first visit asks,
+ * the choice is remembered, and while off (or offline, or hidden
+ * for this track) no external request is made and cached results
+ * are not shown. Provider failure falls back silently.
  */
 @Composable
 private fun LyricsPanel(
@@ -262,88 +421,188 @@ private fun LyricsPanel(
     track: Track,
     playback: PlaybackController,
     offlineMode: Boolean,
+    externalLyricsChoice: Boolean?,
+    onExternalLyricsChoiceChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val externalStore = remember { ExternalLyricsStore(context) }
     var lyrics by remember(track.id) { mutableStateOf<Lyrics?>(null) }
+    var sourceLabel by remember(track.id) { mutableStateOf<String?>(null) }
     var loaded by remember(track.id) { mutableStateOf(false) }
     var failed by remember(track.id) { mutableStateOf(false) }
+    var reloadKey by remember(track.id) { mutableStateOf(0) }
+    var forceRefresh by remember(track.id) { mutableStateOf(false) }
 
-    LaunchedEffect(track.id, offlineMode) {
+    LaunchedEffect(track.id, offlineMode, externalLyricsChoice, reloadKey) {
         loaded = false
         failed = false
         lyrics = null
+        sourceLabel = null
         if (offlineMode) {
             loaded = true
             return@LaunchedEffect
         }
-        when (val result = session.client.getLyrics(
+        val serverResult = session.client.getLyrics(
             session.server, session.credentials, track,
-        )) {
-            is NavidromeResult.Success -> lyrics = result.value
-            is NavidromeResult.Failure -> failed = true
+        )
+        val serverLyrics = (serverResult as? NavidromeResult.Success)?.value
+        if (serverLyrics != null && serverLyrics.synced) {
+            lyrics = serverLyrics
+            sourceLabel = "서버"
+            loaded = true
+            return@LaunchedEffect
+        }
+        var externalLyrics: Lyrics? = null
+        if (externalLyricsChoice == true) {
+            externalLyrics = externalStore.fetch(
+                track,
+                forceRefresh = forceRefresh,
+            )
+            forceRefresh = false
+        }
+        when {
+            externalLyrics != null && externalLyrics.synced -> {
+                lyrics = externalLyrics
+                sourceLabel = "LRCLIB (외부)"
+            }
+            serverLyrics != null -> {
+                lyrics = serverLyrics
+                sourceLabel = "서버"
+            }
+            externalLyrics != null -> {
+                lyrics = externalLyrics
+                sourceLabel = "LRCLIB (외부)"
+            }
+            serverResult is NavidromeResult.Failure &&
+                externalLyricsChoice != true -> failed = true
         }
         loaded = true
     }
 
-    val current = lyrics
-    when {
-        !loaded -> MessageBox("가사를 불러오는 중입니다.")
-        offlineMode -> MessageBox(
-            "오프라인 모드에서는 서버 가사를 불러오지 않습니다.",
-        )
-        failed -> MessageBox("가사를 불러오지 못했습니다.")
-        current == null || current.lines.isEmpty() ->
-            MessageBox("가사가 없습니다.")
-        else -> {
-            val listState = rememberLazyListState()
-            val currentIndex = if (current.synced) {
-                current.lines.indexOfLast { line ->
-                    (line.startMs ?: Long.MAX_VALUE) <= playback.positionMs
-                }
-            } else {
-                -1
+    Column(modifier = modifier) {
+        val current = lyrics
+        when {
+            !loaded -> Box(modifier = Modifier.weight(1f)) {
+                MessageBox("가사를 불러오는 중입니다.")
             }
-            LaunchedEffect(currentIndex) {
-                if (currentIndex > 0) {
-                    // Keep a couple of previous lines visible.
-                    listState.animateScrollToItem(
-                        (currentIndex - 2).coerceAtLeast(0),
-                    )
+            offlineMode -> Box(modifier = Modifier.weight(1f)) {
+                MessageBox(
+                    "오프라인 모드에서는 서버·외부 가사를 불러오지 않습니다.",
+                )
+            }
+            failed -> Box(modifier = Modifier.weight(1f)) {
+                MessageBox("가사를 불러오지 못했습니다.")
+            }
+            current == null || current.lines.isEmpty() ->
+                Box(modifier = Modifier.weight(1f)) {
+                    MessageBox("가사가 없습니다.")
+                }
+            else -> {
+                val listState = rememberLazyListState()
+                val currentIndex = if (current.synced) {
+                    current.lines.indexOfLast { line ->
+                        (line.startMs ?: Long.MAX_VALUE) <= playback.positionMs
+                    }
+                } else {
+                    -1
+                }
+                LaunchedEffect(currentIndex) {
+                    if (currentIndex > 0) {
+                        listState.animateScrollToItem(
+                            (currentIndex - 2).coerceAtLeast(0),
+                        )
+                    }
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    itemsIndexed(current.lines) { index, line ->
+                        val isCurrent = index == currentIndex
+                        Text(
+                            text = line.text.ifEmpty { " " },
+                            style = if (isCurrent) {
+                                MaterialTheme.typography.titleMedium
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
+                            fontWeight = if (isCurrent) {
+                                FontWeight.Bold
+                            } else {
+                                FontWeight.Normal
+                            },
+                            color = when {
+                                isCurrent -> MaterialTheme.colorScheme.primary
+                                current.synced ->
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = line.startMs != null) {
+                                    line.startMs?.let { playback.seekTo(it) }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
-            LazyColumn(
-                state = listState,
-                modifier = modifier,
-                horizontalAlignment = Alignment.CenterHorizontally,
+        }
+
+        if (!offlineMode && externalLyricsChoice == null) {
+            // First lyrics visit (spec 9.9): ask before any
+            // external request; the choice is remembered.
+            Text(
+                text = "외부 가사 검색을 켤까요? 곡 제목·아티스트·앨범·" +
+                    "길이가 LRCLIB에 전달됩니다.",
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
             ) {
-                itemsIndexed(current.lines) { index, line ->
-                    val isCurrent = index == currentIndex
-                    Text(
-                        text = line.text.ifEmpty { " " },
-                        style = if (isCurrent) {
-                            MaterialTheme.typography.titleMedium
-                        } else {
-                            MaterialTheme.typography.bodyMedium
+                TextButton(
+                    onClick = { onExternalLyricsChoiceChange(true) },
+                ) { Text("켜기") }
+                TextButton(
+                    onClick = { onExternalLyricsChoiceChange(false) },
+                ) { Text("끄기") }
+            }
+        } else if (sourceLabel != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "가사 출처: " + sourceLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (sourceLabel?.startsWith("LRCLIB") == true) {
+                    TextButton(
+                        onClick = {
+                            forceRefresh = true
+                            reloadKey++
                         },
-                        fontWeight = if (isCurrent) {
-                            FontWeight.Bold
-                        } else {
-                            FontWeight.Normal
+                    ) { Text("다시 검색") }
+                    TextButton(
+                        onClick = {
+                            // Wrong result (spec 9.9): hide external
+                            // lyrics for this track from now on.
+                            externalStore.block(track)
+                            reloadKey++
                         },
-                        color = when {
-                            isCurrent -> MaterialTheme.colorScheme.primary
-                            current.synced ->
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            else -> MaterialTheme.colorScheme.onSurface
-                        },
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = line.startMs != null) {
-                                line.startMs?.let { playback.seekTo(it) }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                    )
+                    ) { Text("잘못된 가사 숨기기") }
                 }
             }
         }
