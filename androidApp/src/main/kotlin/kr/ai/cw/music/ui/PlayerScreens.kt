@@ -1,5 +1,7 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.foundation.horizontalScroll
+
 import androidx.compose.foundation.border
 
 import kr.ai.cw.music.R
@@ -373,12 +375,20 @@ fun FullPlayerScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                DeckButton(Mark.Shuffle,
-                    stringResource(if (playback.shuffleMode == ShuffleMode.SMART)
-                        R.string.player_shuffle_smart else R.string.player_shuffle),
-                    active = playback.shuffleEnabled,
-                    badge = if (playback.shuffleMode == ShuffleMode.SMART) "✦" else null,
-                ) { playback.toggleShuffle() }
+                if (playback.shuffleMode == ShuffleMode.SMART) {
+                    androidx.compose.material3.IconButton(onClick = { playback.toggleShuffle() }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Glyph(Mark.Shuffle, stringResource(R.string.player_shuffle_smart),
+                                color = MaterialTheme.colorScheme.primary, size = 20.dp)
+                            Text(stringResource(R.string.shuffle_smart_short), maxLines = 1,
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    DeckButton(Mark.Shuffle, stringResource(R.string.player_shuffle),
+                        active = playback.shuffleEnabled) { playback.toggleShuffle() }
+                }
                 val previousLabel = stringResource(R.string.a11y_previous)
                 val playPauseLabel = stringResource(
                     if (playback.isPlaying) {
@@ -969,48 +979,25 @@ private fun LyricsPanel(
     Column(modifier = modifier) {
         // Font size / sync offset / full-screen (spec UI-02).
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.align(Alignment.CenterHorizontally).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(
-                onClick = {
-                    onFontScaleChange(
-                        (fontScale - 0.1f).coerceIn(0.8f, 1.6f),
-                    )
-                },
-            ) { Text(stringResource(R.string.lyrics_font_smaller)) }
-            TextButton(
-                onClick = {
-                    onFontScaleChange(
-                        (fontScale + 0.1f).coerceIn(0.8f, 1.6f),
-                    )
-                },
-            ) { Text(stringResource(R.string.lyrics_font_bigger)) }
-            TextButton(
-                onClick = {
-                    onSyncOffsetChange(
-                        (syncOffsetMs - 250L).coerceIn(-5_000L, 5_000L),
-                    )
-                },
-            ) { Text(stringResource(R.string.lyrics_sync_earlier)) }
-            TextButton(
-                onClick = {
-                    onSyncOffsetChange(
-                        (syncOffsetMs + 250L).coerceIn(-5_000L, 5_000L),
-                    )
-                },
-            ) { Text(stringResource(R.string.lyrics_sync_later)) }
-            TextButton(onClick = onToggleFullscreen) {
-                Text(
-                    text = stringResource(R.string.lyrics_fullscreen),
-                    color = if (fullscreen) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
+            DeckButton(Mark.FontLess, stringResource(R.string.lyrics_font_smaller)) {
+                onFontScaleChange((fontScale - 0.1f).coerceIn(0.8f, 1.6f))
             }
+            DeckButton(Mark.FontMore, stringResource(R.string.lyrics_font_bigger)) {
+                onFontScaleChange((fontScale + 0.1f).coerceIn(0.8f, 1.6f))
+            }
+            DeckButton(Mark.Earlier, stringResource(R.string.lyrics_sync_earlier)) {
+                onSyncOffsetChange((syncOffsetMs - 250L).coerceIn(-5_000L, 5_000L))
+            }
+            DeckButton(Mark.Later, stringResource(R.string.lyrics_sync_later)) {
+                onSyncOffsetChange((syncOffsetMs + 250L).coerceIn(-5_000L, 5_000L))
+            }
+            DeckButton(if (fullscreen) Mark.Collapse else Mark.Expand,
+                stringResource(if (fullscreen) R.string.lyrics_exit_fullscreen else R.string.lyrics_fullscreen),
+                active = fullscreen, click = onToggleFullscreen)
         }
         if (syncOffsetMs != 0L) {
             Text(
@@ -1068,7 +1055,7 @@ private fun LyricsPanel(
                 LaunchedEffect(currentIndex, autoScroll) {
                     if (autoScroll && currentIndex > 0) {
                         listState.animateScrollToItem(
-                            (currentIndex - 2).coerceAtLeast(0),
+                            (currentIndex - if (fontScale > 1.25f) 0 else 1).coerceAtLeast(0),
                         )
                     }
                 }
@@ -1148,21 +1135,19 @@ private fun LyricsPanel(
                 Text(
                     text = stringResource(R.string.lyrics_source_label, label),
                     style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (isExternalSource) {
-                    TextButton(
-                        onClick = {
-                            forceRefresh = true
-                            reloadKey++
-                        },
-                    ) { Text(stringResource(R.string.lyrics_search_again)) }
-                    TextButton(
-                        onClick = {
-                            externalStore.block(track)
-                            reloadKey++
-                        },
-                    ) { Text(stringResource(R.string.lyrics_hide_wrong)) }
+                    DeckButton(Mark.Refresh, stringResource(R.string.lyrics_search_again)) {
+                        forceRefresh = true
+                        reloadKey++
+                    }
+                    DeckButton(Mark.Hide, stringResource(R.string.lyrics_hide_wrong)) {
+                        externalStore.block(track)
+                        reloadKey++
+                    }
                 }
             }
         }

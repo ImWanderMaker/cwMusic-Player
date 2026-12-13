@@ -19,7 +19,7 @@
     <string name="common_no_tracks">곡이 없습니다.</string>
     <string name="tab_home">홈</string>
     <string name="tab_search">검색</string>
-    <string name="tab_library">보관함</string>
+    <string name="tab_library">라이브러리</string>
     <string name="tab_playlists">플레이리스트</string>
     <string name="tab_downloads">다운로드</string>
     <string name="top_offline">오프라인</string>
@@ -780,4 +780,11 @@
     <string name="settings_library_stats_top_genre">장르 비율: %1$s</string>
     <string name="settings_library_stats_top_track">최다 재생 곡: %1$s (%2$d회)</string>
     <string name="settings_library_stats_favorites">즐겨찾기 곡 %1$d개 · 별점 곡 %2$d개</string>
+    <string name="shuffle_smart_short">스마트</string>
+    <string name="a11y_nav_back">뒤로</string>
+    <string name="lyrics_exit_fullscreen">전체화면 종료</string>
+    <string name="downloads_actions">다운로드 관리</string>
+    <string name="downloads_group_by">분류</string>
+    <string name="downloads_free_short">여유 %1$s</string>
+    <string name="downloads_search_short">검색</string>
 </resources>

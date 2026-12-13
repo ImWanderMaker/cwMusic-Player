@@ -1,5 +1,12 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+
 import androidx.compose.foundation.layout.width
 
 import androidx.activity.compose.BackHandler
@@ -414,64 +421,44 @@ fun HomeScreen(
 @Composable
 private fun ContinueListeningCard(card: ContinueListening) {
     val playLabel = stringResource(R.string.a11y_play)
+    val shape = RoundedCornerShape(16.dp)
+    val accent = MaterialTheme.colorScheme.primary
+    val fraction = if (card.durationMs > 0L) {
+        (card.positionMs.toFloat() / card.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant, shape)
+            .border(1.dp, accent, shape).padding(14.dp),
     ) {
-        Text(
-            text = stringResource(R.string.home_continue_listening),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CoverImage(
-                coverUrl = card.coverUrl,
-                label = card.track.album ?: card.track.title,
-                size = 64.dp,
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 12.dp),
-            ) {
-                Text(
-                    text = card.track.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = listOfNotNull(card.track.artist, card.sourceName)
-                        .joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = formatPosition(card.positionMs) + " / " +
-                        formatPosition(card.durationMs),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+        Text(stringResource(R.string.home_continue_listening),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            CoverImage(coverUrl = card.coverUrl, label = card.track.album ?: card.track.title, size = 84.dp)
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(card.track.title, style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOfNotNull(card.track.artist, card.sourceName).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
+                    }
+                    androidx.compose.material3.IconButton(onClick = card.onPlay) {
+                        Box(Modifier.size(40.dp).background(accent, CircleShape), contentAlignment = Alignment.Center) {
+                            Glyph(Mark.Play, playLabel, MaterialTheme.colorScheme.onPrimary)
+                        }
+                    }
+                }
+                Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(4.dp)
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .24f), CircleShape)) {
+                    Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(accent, CircleShape))
+                }
+                Text(formatPosition(card.positionMs) + " / " + formatPosition(card.durationMs),
+                    Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall)
             }
-            DeckButton(Mark.Play, playLabel, big = true, click = card.onPlay)
         }
-        val fraction = if (card.durationMs > 0L) {
-            (card.positionMs.toFloat() / card.durationMs.toFloat())
-                .coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        androidx.compose.material3.LinearProgressIndicator(
-            progress = { fraction },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-        )
     }
 }
 

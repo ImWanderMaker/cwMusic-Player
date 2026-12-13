@@ -1131,10 +1131,7 @@ fun PlaylistDetailScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TextButton(
-            onClick = onBack,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        ) { Text(stringResource(R.string.common_back)) }
+        DeckButton(Mark.Back, stringResource(R.string.a11y_nav_back), click = onBack)
         error?.let { message ->
             Text(
                 text = message,

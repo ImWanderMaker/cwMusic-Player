@@ -778,4 +778,11 @@
     <string name="settings_library_stats_top_genre">Genre share: %1$s</string>
     <string name="settings_library_stats_top_track">Most played track: %1$s (%2$d plays)</string>
     <string name="settings_library_stats_favorites">%1$d favorite tracks · %2$d rated tracks</string>
+    <string name="shuffle_smart_short">Smart</string>
+    <string name="a11y_nav_back">Back</string>
+    <string name="lyrics_exit_fullscreen">Exit full screen</string>
+    <string name="downloads_actions">Manage downloads</string>
+    <string name="downloads_group_by">Group by</string>
+    <string name="downloads_free_short">%1$s free</string>
+    <string name="downloads_search_short">Search</string>
 </resources>
