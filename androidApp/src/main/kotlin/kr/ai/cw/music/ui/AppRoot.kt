@@ -715,7 +715,7 @@ private fun AppContent(
             // later user toggles are never overridden.
             defaultsApplied = true
             try {
-                playback.setRepeatMode(
+                playback.applyRepeatMode(
                     kr.ai.cw.music.playback.RepeatMode
                         .valueOf(repeatDefault),
                 )
@@ -723,7 +723,7 @@ private fun AppContent(
                 // Unknown stored value: keep current mode.
             }
             try {
-                playback.setShuffleMode(
+                playback.applyShuffleMode(
                     kr.ai.cw.music.playback.ShuffleMode
                         .valueOf(shuffleDefault),
                 )

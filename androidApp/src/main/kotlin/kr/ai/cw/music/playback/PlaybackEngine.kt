@@ -348,7 +348,7 @@ class PlaybackController(context: Context) {
     }
 
     /** Full-player volume slider (spec UI-01), 0-1. */
-    fun setVolume(value: Float) {
+    fun applyVolume(value: Float) {
         val target = value.coerceIn(0f, 1f)
         volume = target
         try {
@@ -674,7 +674,7 @@ class PlaybackController(context: Context) {
     }
 
     /** Sets repeat directly (settings default, spec 9.1-3). */
-    fun setRepeatMode(mode: RepeatMode) {
+    fun applyRepeatMode(mode: RepeatMode) {
         repeatMode = mode
         val target = when (mode) {
             RepeatMode.OFF -> Player.REPEAT_MODE_OFF
@@ -685,7 +685,7 @@ class PlaybackController(context: Context) {
     }
 
     /** Sets shuffle directly via the normal cycle (spec 9.1-3). */
-    fun setShuffleMode(mode: ShuffleMode) {
+    fun applyShuffleMode(mode: ShuffleMode) {
         var guard = 0
         while (shuffleMode != mode && guard < 3) {
             toggleShuffle()

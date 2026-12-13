@@ -527,7 +527,7 @@ fun FullPlayerScreen(
                 )
                 Slider(
                     value = playback.volume,
-                    onValueChange = { playback.setVolume(it) },
+                    onValueChange = { playback.applyVolume(it) },
                     modifier = Modifier
                         .weight(1f)
                         .padding(start = 12.dp),
