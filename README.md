@@ -1,0 +1,46 @@
+# cwMusic Player
+
+Navidrome 클라이언트 음악 플레이어 (Android). Kotlin Multiplatform 공통 로직 +
+Jetpack Compose UI + Media3 재생 엔진을 기반으로 하며, iOS 확장은 후속 단계입니다.
+
+기기 연동 서버인 cwMusic Connect는 별도 저장소이며, Player 완성 후 개발합니다.
+
+## 현재 상태: 1단계 (프로젝트 뼈대)
+
+- Kotlin Multiplatform `shared` 모듈: 도메인 모델, Navidrome Subsonic API
+  클라이언트 뼈대 (`ping`으로 로그인 검증)
+- Android 앱 모듈 (`androidApp`): 서버 선택(CW Music 고정 주소 /
+  일반 Navidrome 주소 입력) + 아이디·비밀번호 로그인 화면
+- 앱 ID `kr.ai.cw.music`, Android 10(API 29) 이상
+- GitHub Actions에서 단위 테스트 + 디버그 APK 빌드
+
+아직 없는 것: 계정 저장·자동 로그인, 라이브러리 동기화, 실제 재생,
+다운로드·오프라인, 기기 연동. 단계별 계획은 명세 문서를 따릅니다.
+
+## 빌드
+
+JDK 17과 Android SDK(API 35)가 필요합니다. Gradle Wrapper jar는 저장소에
+포함하지 않으므로, 로컬에서는 Gradle 8.9를 설치해 직접 실행합니다.
+
+```bash
+gradle :shared:jvmTest :androidApp:testDebugUnitTest
+gradle :androidApp:assembleDebug
+```
+
+디버그 APK는 `androidApp/build/outputs/apk/debug/`에 생성됩니다.
+GitHub에 push하거나 PR을 열면 Actions가 같은 명령을 실행하고
+APK를 아티팩트로 올립니다.
+
+## 구성
+
+| 모듈 | 역할 |
+|---|---|
+| `shared` | 공통 도메인 모델, Navidrome API 클라이언트 (common/android/jvm) |
+| `androidApp` | Compose UI, Media3 재생 엔진 경계, Android 전용 코드 |
+
+버전은 `gradle/libs.versions.toml` 버전 카탈로그에서 관리합니다.
+
+## 라이선스
+
+GNU General Public License v3.0 only (`GPL-3.0-only`).
+전문은 [LICENSE](LICENSE)를 참조하세요.
