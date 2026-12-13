@@ -109,13 +109,6 @@ private class RoutingDataSourceFactory(
     override fun createDataSource(): DataSource =
         RoutingDataSource(direct.createDataSource(), cached.createDataSource())
 
-    override fun setTransferListener(
-        transferListener: TransferListener?,
-    ): DataSource.Factory {
-        direct.setTransferListener(transferListener)
-        cached.setTransferListener(transferListener)
-        return this
-    }
 }
 
 private class RoutingDataSource(

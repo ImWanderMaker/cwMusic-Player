@@ -545,7 +545,7 @@ private fun StorageSettings(
         }
         item(key = "cache-usage") {
             Text(
-                text = "사용량 ${formatBytes(usageBytes)} / 상한 ${cacheLimitGb}GB",
+                text = "사용량 ${formatCacheBytes(usageBytes)} / 상한 ${cacheLimitGb}GB",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
@@ -579,7 +579,7 @@ private fun StorageSettings(
     }
 }
 
-private fun formatBytes(bytes: Long): String {
+private fun formatCacheBytes(bytes: Long): String {
     if (bytes < 1024L) return "${bytes}B"
     val kb = bytes / 1024.0
     if (kb < 1024.0) return String.format("%.1fKB", kb)
