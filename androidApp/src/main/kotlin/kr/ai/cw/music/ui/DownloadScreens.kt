@@ -61,6 +61,7 @@ fun DownloadsScreen(
     onPlayTracks: (List<Track>, Int) -> Unit,
     onTrackMenu: (Track) -> TrackMenuActions,
     onRetryDownload: (Track) -> Unit = {},
+    onRescanDownloads: () -> Unit = {},
 ) {
     var tab by remember { mutableStateOf(DownloadTab.COMPLETED) }
     var sort by remember { mutableStateOf(DownloadSort.DATE) }
@@ -213,6 +214,9 @@ fun DownloadsScreen(
             TextButton(
                 onClick = {
                     val removed = downloads.verifyExternalDeletions()
+                    // Also re-recognise shared-folder files
+                    // that are not registered yet.
+                    onRescanDownloads()
                     verifyMessage =
                         verifiedTemplate.format(removed)
                 },

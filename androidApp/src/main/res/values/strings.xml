@@ -222,7 +222,7 @@
     <string name="settings_download_location_app_private_title">앱 전용 저장소</string>
     <string name="settings_download_location_app_private_note">앱을 삭제하면 다운로드 파일도 함께 삭제됩니다.</string>
     <string name="settings_download_location_shared_title">공유 음악 폴더</string>
-    <string name="settings_download_location_shared_note">Music/cwMusic/{서버명}/{앨범 아티스트}/{앨범명}에 저장하며 앱을 삭제해도 파일이 남습니다.</string>
+    <string name="settings_download_location_shared_note">Music/cwMusic/{앨범 아티스트}/{앨범명}에 저장하며 앱을 삭제해도 파일이 남고, 다시 설치하면 기존 파일을 찾아 다운로드 목록에 다시 등록합니다.</string>
     <string name="settings_cache_clear_label">캐시 비우기</string>
     <string name="settings_cache_clear_confirm">스트리밍 캐시를 모두 삭제할까요? 수동으로 다운로드한 곡은 삭제되지 않습니다.</string>
     <string name="settings_cache_clear_button">비우기</string>
@@ -548,7 +548,7 @@
     <string name="settings_download_policy_any">모든 네트워크 허용</string>
     <string name="settings_concurrent_downloads_title">동시 다운로드 수</string>
     <string name="settings_download_location_custom_title">사용자 지정 폴더 (SD카드 포함)</string>
-    <string name="settings_download_location_custom_note">선택한 폴더 아래 cwMusic/{서버명}/{앨범 아티스트}/{앨범명}에 저장합니다.</string>
+    <string name="settings_download_location_custom_note">선택한 폴더 아래 cwMusic/{앨범 아티스트}/{앨범명}에 저장합니다.</string>
     <string name="settings_saf_pick_button">저장 폴더 선택</string>
     <string name="settings_saf_picked">선택한 폴더: %1$s</string>
     <string name="settings_saf_none">아직 폴더를 선택하지 않았습니다.</string>

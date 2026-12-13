@@ -43,9 +43,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -144,10 +148,22 @@ fun AppRoot(openPlayerOnStart: Boolean = false) {
         accentPreset = accentPreset,
         customAccentArgb = customAccentArgb,
     ) {
+        // Edge-to-edge (enforced on Android 15+ with targetSdk
+        // 35): pad the whole UI by the safe-drawing insets so
+        // no screen draws under the status/navigation bars,
+        // and consume them so Scaffold/NavigationBar inside do
+        // not pad a second time. The Surface background itself
+        // still fills the window behind the bars.
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .consumeWindowInsets(WindowInsets.safeDrawing),
+            ) {
             AppContent(
                 settingsStore = settingsStore,
                 themeMode = themeMode,
@@ -170,6 +186,7 @@ fun AppRoot(openPlayerOnStart: Boolean = false) {
                 },
                 openPlayerOnStart = openPlayerOnStart,
             )
+            }
         }
     }
 }
@@ -523,6 +540,56 @@ private fun AppContent(
     // to the foreground, never in manual offline mode. Progress
     // is a fetched-track count, not an invented percentage.
     val librarySyncStore = remember { LibrarySyncStore(context) }
+
+    // Re-recognise downloads already in the shared
+    // Music/cwMusic folder (e.g. left behind by a previous
+    // install): scan on session start, after each library
+    // sync (better server matching), and when the download
+    // tab is opened. Files from a previous install are only
+    // visible with the audio-read permission, asked once when
+    // the download tab is first opened.
+    fun scanSharedDownloads() {
+        uiScope.launch {
+            val known = try {
+                librarySyncStore.tracks(session.scope)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            downloadManager.scanSharedDownloads(
+                session.server, known,
+            )
+        }
+    }
+    var askedAudioPermission by remember { mutableStateOf(false) }
+    val audioPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { scanSharedDownloads() }
+    fun audioReadPermission(): String =
+        if (Build.VERSION.SDK_INT >= 33) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+    LaunchedEffect(session) {
+        scanSharedDownloads()
+    }
+    LaunchedEffect(tab, session) {
+        if (tab != Tab.DOWNLOADS) return@LaunchedEffect
+        val permission = audioReadPermission()
+        if (context.checkSelfPermission(permission) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            scanSharedDownloads()
+        } else if (!askedAudioPermission) {
+            askedAudioPermission = true
+            audioPermission.launch(permission)
+        } else {
+            // Denied earlier: still scan, this install's own
+            // files are visible without the permission.
+            scanSharedDownloads()
+        }
+    }
+
     fun runLibrarySync(
         full: Boolean,
         manual: Boolean,
@@ -550,6 +617,9 @@ private fun AppContent(
                     libraryStatus = result.value
                     showSyncBanner = false
                     settingsStore.initialSyncDone = true
+                    // Fresh library index: upgrade any scanned
+                    // local-only downloads to server tracks.
+                    scanSharedDownloads()
                     if (autoOfflineActive) {
                         // Server recovered: return online (9.11).
                         // Manual offline is never auto-cleared.
@@ -1109,6 +1179,9 @@ private fun AppContent(
         onRemoveFromPlaylist: (() -> Unit)? = null,
     ): TrackMenuActions {
         val downloaded = downloadManager.isDownloaded(session.server, track.id)
+        // Scanned local-only files: playback/download-delete
+        // only; server actions would use a non-server id.
+        val localOnly = downloadManager.isLocalOnlyTrack(track.id)
         return TrackMenuActions(
             onPlayNow = {
                 ensureNotificationPermission()
@@ -1141,7 +1214,7 @@ private fun AppContent(
                 }
             },
             // Playlist editing is blocked offline (spec 4.3).
-            onAddToPlaylist = if (offlineMode) {
+            onAddToPlaylist = if (offlineMode || localOnly) {
                 null
             } else {
                 { addToPlaylistTracks = listOf(track) }
@@ -1159,7 +1232,7 @@ private fun AppContent(
             },
             onRemoveFromPlaylist = onRemoveFromPlaylist,
             isStarred = starredOverrides[track.id] ?: track.starred,
-            onToggleStar = if (offlineMode) {
+            onToggleStar = if (offlineMode || localOnly) {
                 null
             } else {
                 { toggleStarTrack(track) }
@@ -1169,13 +1242,13 @@ private fun AppContent(
             } else {
                 track.rating
             },
-            onRate = if (offlineMode) {
+            onRate = if (offlineMode || localOnly) {
                 null
             } else {
                 { rating -> rateTrack(track, rating) }
             },
             // Sharing is blocked offline (spec UI-11).
-            onShare = if (offlineMode ||
+            onShare = if (offlineMode || localOnly ||
                 userRoles?.shareRole == false
             ) {
                 null
@@ -1210,7 +1283,11 @@ private fun AppContent(
                     )
                 }
             },
-            onRelated = { playRelated(track) },
+            onRelated = if (localOnly) {
+                null
+            } else {
+                { playRelated(track) }
+            },
         )
     }
 
@@ -1301,6 +1378,11 @@ private fun AppContent(
     val playingTrack = playback.currentTrack
     LaunchedEffect(playingTrack?.id, currentAccount.id, offlineMode) {
         val track = playingTrack ?: return@LaunchedEffect
+        // Scanned local-only files have no server identity;
+        // never report them to the server.
+        if (downloadManager.isLocalOnlyTrack(track.id)) {
+            return@LaunchedEffect
+        }
         // A queue restored paused (spec 3.2) must not report
         // now-playing or a counted play until the user plays it.
         while (!playback.isPlaying) {
@@ -2678,6 +2760,7 @@ private fun AppContent(
                         onRetryDownload = { track ->
                             downloadTracks(listOf(track))
                         },
+                        onRescanDownloads = { scanSharedDownloads() },
                     )
                 }
             }

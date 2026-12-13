@@ -597,6 +597,28 @@ class WidgetConfigActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 48, 48, 48)
+            // Edge-to-edge: keep content clear of the status
+            // and navigation bars (same fix as the main UI).
+            setOnApplyWindowInsetsListener { view, insets ->
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    val bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars(),
+                    )
+                    view.setPadding(
+                        48 + bars.left, 48 + bars.top,
+                        48 + bars.right, 48 + bars.bottom,
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    view.setPadding(
+                        48 + insets.systemWindowInsetLeft,
+                        48 + insets.systemWindowInsetTop,
+                        48 + insets.systemWindowInsetRight,
+                        48 + insets.systemWindowInsetBottom,
+                    )
+                }
+                insets
+            }
         }
         root.addView(TextView(this).apply {
             text = getString(R.string.widget_config_title)

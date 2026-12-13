@@ -220,7 +220,7 @@
     <string name="settings_download_location_app_private_title">App-private storage</string>
     <string name="settings_download_location_app_private_note">Downloaded files are deleted when the app is uninstalled.</string>
     <string name="settings_download_location_shared_title">Shared music folder</string>
-    <string name="settings_download_location_shared_note">Saved under Music/cwMusic/{server}/{album artist}/{album}; files remain after uninstalling the app.</string>
+    <string name="settings_download_location_shared_note">Saved under Music/cwMusic/{album artist}/{album}; files remain after uninstalling the app and are re-registered in the download list after reinstalling.</string>
     <string name="settings_cache_clear_label">Clear cache</string>
     <string name="settings_cache_clear_confirm">Delete the entire streaming cache? Manually downloaded tracks will not be deleted.</string>
     <string name="settings_cache_clear_button">Clear</string>
@@ -546,7 +546,7 @@
     <string name="settings_download_policy_any">Allow all networks</string>
     <string name="settings_concurrent_downloads_title">Concurrent downloads</string>
     <string name="settings_download_location_custom_title">Custom folder (incl. SD card)</string>
-    <string name="settings_download_location_custom_note">Saved under cwMusic/{server}/{album artist}/{album} in the chosen folder.</string>
+    <string name="settings_download_location_custom_note">Saved under cwMusic/{album artist}/{album} in the chosen folder.</string>
     <string name="settings_saf_pick_button">Choose storage folder</string>
     <string name="settings_saf_picked">Chosen folder: %1$s</string>
     <string name="settings_saf_none">No folder chosen yet.</string>

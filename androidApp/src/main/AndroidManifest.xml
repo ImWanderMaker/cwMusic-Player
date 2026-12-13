@@ -10,6 +10,15 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- EQ / loudness effects on the playback audio session (spec 3.1). -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Re-recognising downloads already in the shared
+         Music/cwMusic folder after a reinstall: those files
+         belong to no app, so MediaStore only returns them with
+         the audio-read permission. Requested when the download
+         tab is opened, never at first launch. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
 
     <!-- Android TV (spec UI-15): leanback optional so phones/tablets
          still install; TV has no touchscreen requirement. -->

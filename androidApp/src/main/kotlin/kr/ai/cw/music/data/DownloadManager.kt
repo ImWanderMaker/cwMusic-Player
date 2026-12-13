@@ -1,5 +1,6 @@
 package kr.ai.cw.music.data
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -39,7 +40,7 @@ data class DownloadedTrack(
      * (user-chosen folder / SD card).
      */
     val mediaStoreUri: String? = null,
-    /** e.g. Music/cwMusic/{서버명}/{앨범 아티스트}/{앨범명} (spec 4.1). */
+    /** e.g. Music/cwMusic/{앨범 아티스트}/{앨범명}. */
     val relativePath: String? = null,
     /** Server display name at download time, for path rebuilds. */
     val serverName: String = "",
@@ -119,7 +120,7 @@ sealed interface DownloadState {
  *
  * Original files are stored as-is (no transcoding, tags and
  * embedded art preserved). Locations (spec 4.1): app-private,
- * shared `Music/cwMusic/{서버명}/{앨범 아티스트}/{앨범명}/`
+ * shared `Music/cwMusic/{앨범 아티스트}/{앨범명}/`
  * `{트랙번호}. {곡제목}.{확장자}` via MediaStore, or a user-chosen
  * SAF folder (incl. SD card) with the same sub-path layout.
  * Existing files can be moved when the location changes; the
@@ -217,6 +218,466 @@ class DownloadManager(context: Context) {
             saveIndex()
         }
         return removed
+    }
+
+    private val scanMutex = Mutex()
+
+    /** One audio file found in the shared cwMusic folder. */
+    private data class ScannedFile(
+        val uri: String,
+        val displayName: String,
+        val relativePath: String,
+        val sizeBytes: Long,
+        val dateAddedMs: Long,
+        val folderArtist: String?,
+        val folderAlbum: String?,
+        val folderDisc: Int?,
+        val mediaTitle: String?,
+        val mediaArtist: String?,
+        val mediaAlbum: String?,
+        val mediaAlbumArtist: String?,
+        val mediaTrack: Int?,
+        val mediaDurationMs: Long?,
+    )
+
+    /**
+     * Re-registers download files already sitting in the shared
+     * `Music/cwMusic/` folder (both the current
+     * `{앨범 아티스트}/{앨범명}/` layout and the older
+     * `{서버명}/{앨범 아티스트}/{앨범명}/` layout). This is what
+     * makes downloads survive uninstall/reinstall: the files
+     * stay in shared storage, but the registry (index.json) is
+     * app-private and is gone, so without a scan only newly
+     * downloaded files would be listed.
+     *
+     * Files are matched to server tracks from [knownTracks] by
+     * title/artist/album (tag values from MediaStore first,
+     * folder and file name as fallback); a file registered
+     * earlier as local-only is upgraded to the matched server
+     * track when a later scan can match it (e.g. after the
+     * library sync finishes). Unmatched files are registered
+     * as local-only tracks (id `local:...`) so they still list
+     * and play from the file itself.
+     *
+     * Visibility note: after a reinstall the old files belong
+     * to no app, so MediaStore only returns them when the
+     * audio-read permission is granted; files this install
+     * created are always visible. Returns how many entries
+     * were newly registered or upgraded.
+     */
+    suspend fun scanSharedDownloads(
+        server: MusicServer,
+        knownTracks: List<Track> = emptyList(),
+    ): Int = scanMutex.withLock {
+        val files = withContext(Dispatchers.IO) {
+            querySharedFolder(server)
+        }
+        if (files.isEmpty()) return@withLock 0
+        val serverKey = serverKey(server)
+        val knownByTitle = knownTracks.groupBy {
+            normalizeForMatch(it.title)
+        }
+        var changed = 0
+        val updated = downloads.toMutableList()
+        for (file in files) {
+            val existingIndex = updated.indexOfFirst {
+                it.mediaStoreUri == file.uri
+            }
+            val existing = updated.getOrNull(existingIndex)
+            // Already a real server track: nothing to do. A
+            // local-only entry may still be upgradeable below.
+            if (existing != null &&
+                !existing.track.id.startsWith(LOCAL_TRACK_PREFIX)
+            ) {
+                continue
+            }
+            // Reuse the stored local track for matching instead
+            // of re-reading embedded tags on every scan.
+            val parsed = existing?.track ?: parseScannedFile(file)
+            val matched = matchKnownTrack(
+                parsed, file, knownByTitle,
+            )
+            if (existing != null && matched == null) continue
+            val track = matched ?: parsed
+            // The same server track is already registered from
+            // another file (e.g. re-downloaded after reinstall
+            // before this scan ran): keep one registration.
+            val duplicate = updated.any {
+                it.serverKey == serverKey &&
+                    it.track.id == track.id &&
+                    it.mediaStoreUri != file.uri
+            }
+            if (duplicate) continue
+            val entry = DownloadedTrack(
+                serverKey = serverKey,
+                track = track,
+                fileName = file.displayName,
+                sizeBytes = file.sizeBytes,
+                downloadedAtMs = file.dateAddedMs
+                    .takeIf { it > 0L }
+                    ?: existing?.downloadedAtMs
+                    ?: System.currentTimeMillis(),
+                mediaStoreUri = file.uri,
+                relativePath = file.relativePath,
+                serverName = server.name,
+            )
+            if (existingIndex >= 0) {
+                updated[existingIndex] = entry
+            } else {
+                updated += entry
+            }
+            changed++
+        }
+        if (changed > 0) {
+            withContext(Dispatchers.Main) {
+                downloads = updated
+                    .sortedByDescending { it.downloadedAtMs }
+                saveIndex()
+            }
+        }
+        changed
+    }
+
+    private fun querySharedFolder(
+        server: MusicServer,
+    ): List<ScannedFile> {
+        val resolver = appContext.contentResolver
+        val collection = MediaStore.Audio.Media
+            .getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val hasAlbumArtist =
+            android.os.Build.VERSION.SDK_INT >= 30
+        val projection = mutableListOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_ADDED,
+            MediaStore.MediaColumns.IS_PENDING,
+            MediaStore.Audio.AudioColumns.TITLE,
+            MediaStore.Audio.AudioColumns.ARTIST,
+            MediaStore.Audio.AudioColumns.ALBUM,
+            MediaStore.Audio.AudioColumns.TRACK,
+            MediaStore.Audio.AudioColumns.DURATION,
+        )
+        if (hasAlbumArtist) {
+            projection += MediaStore.Audio.AudioColumns.ALBUM_ARTIST
+        }
+        val result = mutableListOf<ScannedFile>()
+        try {
+            resolver.query(
+                collection,
+                projection.toTypedArray(),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+                arrayOf(
+                    "${Environment.DIRECTORY_MUSIC}/cwMusic/%",
+                ),
+                null,
+            )?.use { cursor ->
+                fun column(name: String): Int =
+                    cursor.getColumnIndex(name)
+                fun text(name: String): String? {
+                    val index = column(name)
+                    if (index < 0 || cursor.isNull(index)) {
+                        return null
+                    }
+                    return cursor.getString(index)
+                        ?.takeIf {
+                            it.isNotBlank() &&
+                                it != MediaStore.UNKNOWN_STRING
+                        }
+                }
+                fun long(name: String): Long? {
+                    val index = column(name)
+                    if (index < 0 || cursor.isNull(index)) {
+                        return null
+                    }
+                    return cursor.getLong(index)
+                }
+                while (cursor.moveToNext()) {
+                    if ((long(MediaStore.MediaColumns.IS_PENDING)
+                            ?: 0L) != 0L
+                    ) {
+                        continue
+                    }
+                    val id = long(MediaStore.MediaColumns._ID)
+                        ?: continue
+                    val displayName = text(
+                        MediaStore.MediaColumns.DISPLAY_NAME,
+                    ) ?: continue
+                    val relativePath = text(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                    )?.trim('/') ?: continue
+                    val size = long(MediaStore.MediaColumns.SIZE)
+                        ?: 0L
+                    if (size <= 0L) continue
+                    val parts = relativePath.split('/')
+                        .filter { it.isNotEmpty() }
+                    // Music/cwMusic/[서버명/]{앨범 아티스트}/
+                    // {앨범명}[/Disc n]
+                    if (parts.size < 4 ||
+                        !parts[0].equals(
+                            Environment.DIRECTORY_MUSIC, true,
+                        ) ||
+                        parts[1] != "cwMusic"
+                    ) {
+                        continue
+                    }
+                    var rest = parts.drop(2)
+                    var disc: Int? = null
+                    val discMatch = Regex("(?i)disc\\s*(\\d+)")
+                        .matchEntire(rest.last())
+                    if (discMatch != null && rest.size > 2) {
+                        disc = discMatch.groupValues[1]
+                            .toIntOrNull()
+                        rest = rest.dropLast(1)
+                    }
+                    val folderArtist: String?
+                    val folderAlbum: String?
+                    when {
+                        rest.size == 2 -> {
+                            folderArtist = rest[0]
+                            folderAlbum = rest[1]
+                        }
+                        rest.size >= 3 -> {
+                            // Older layout with a server-name
+                            // segment. Files of a different
+                            // server register when that server
+                            // is active, not under this one.
+                            if (!rest[0].equals(
+                                    sanitizePathPart(server.name),
+                                    ignoreCase = true,
+                                )
+                            ) {
+                                continue
+                            }
+                            folderArtist = rest[rest.size - 2]
+                            folderAlbum = rest.last()
+                        }
+                        else -> continue
+                    }
+                    result += ScannedFile(
+                        uri = ContentUris.withAppendedId(
+                            collection, id,
+                        ).toString(),
+                        displayName = displayName,
+                        relativePath = relativePath,
+                        sizeBytes = size,
+                        dateAddedMs = (long(
+                            MediaStore.MediaColumns.DATE_ADDED,
+                        ) ?: 0L) * 1000L,
+                        folderArtist = folderArtist,
+                        folderAlbum = folderAlbum,
+                        folderDisc = disc,
+                        mediaTitle = text(
+                            MediaStore.Audio.AudioColumns.TITLE,
+                        ),
+                        mediaArtist = text(
+                            MediaStore.Audio.AudioColumns.ARTIST,
+                        ),
+                        mediaAlbum = text(
+                            MediaStore.Audio.AudioColumns.ALBUM,
+                        ),
+                        mediaAlbumArtist = if (hasAlbumArtist) {
+                            text(
+                                MediaStore.Audio.AudioColumns
+                                    .ALBUM_ARTIST,
+                            )
+                        } else {
+                            null
+                        },
+                        mediaTrack = long(
+                            MediaStore.Audio.AudioColumns.TRACK,
+                        )?.toInt()?.takeIf { it > 0 },
+                        mediaDurationMs = long(
+                            MediaStore.Audio.AudioColumns.DURATION,
+                        )?.takeIf { it > 0L },
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            // No permission / provider error: own files may
+            // still be found on a later scan; never crash.
+            return result
+        }
+        return result
+    }
+
+    /**
+     * Builds the track for one scanned file from MediaStore tag
+     * values, falling back to the folder layout and the
+     * `{트랙번호}. {제목}.{확장자}` file name, plus embedded
+     * tags (genre/year/duration) when readable.
+     */
+    private fun parseScannedFile(file: ScannedFile): Track {
+        val dot = file.displayName.lastIndexOf('.')
+        val baseName = if (dot > 0) {
+            file.displayName.substring(0, dot)
+        } else {
+            file.displayName
+        }
+        val suffix = if (dot > 0) {
+            file.displayName.substring(dot + 1).lowercase()
+        } else {
+            null
+        }
+        val nameMatch = Regex("^(\\d+)\\.\\s+(.+)$")
+            .matchEntire(baseName)
+        val nameTrackNumber = nameMatch?.groupValues?.get(1)
+            ?.toIntOrNull()
+        val nameTitle = nameMatch?.groupValues?.get(2) ?: baseName
+        // MediaStore TRACK is disc*1000 + track when both exist.
+        val mediaTrackNumber = file.mediaTrack?.let { raw ->
+            if (raw >= 1000) raw % 1000 else raw
+        }?.takeIf { it > 0 }
+        val mediaDisc = file.mediaTrack
+            ?.takeIf { it >= 1000 }?.let { it / 1000 }
+        var genre: String? = null
+        var year: Int? = null
+        var durationMs = file.mediaDurationMs
+        var tagTitle: String? = null
+        var tagArtist: String? = null
+        var tagAlbum: String? = null
+        try {
+            val retriever =
+                android.media.MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(
+                    appContext, Uri.parse(file.uri),
+                )
+                fun meta(key: Int): String? = retriever
+                    .extractMetadata(key)
+                    ?.takeIf { it.isNotBlank() }
+                tagTitle = meta(
+                    android.media.MediaMetadataRetriever
+                        .METADATA_KEY_TITLE,
+                )
+                tagArtist = meta(
+                    android.media.MediaMetadataRetriever
+                        .METADATA_KEY_ARTIST,
+                )
+                tagAlbum = meta(
+                    android.media.MediaMetadataRetriever
+                        .METADATA_KEY_ALBUM,
+                )
+                genre = meta(
+                    android.media.MediaMetadataRetriever
+                        .METADATA_KEY_GENRE,
+                )
+                year = meta(
+                    android.media.MediaMetadataRetriever
+                        .METADATA_KEY_YEAR,
+                )?.take(4)?.toIntOrNull()
+                if (durationMs == null) {
+                    durationMs = meta(
+                        android.media.MediaMetadataRetriever
+                            .METADATA_KEY_DURATION,
+                    )?.toLongOrNull()?.takeIf { it > 0L }
+                }
+            } finally {
+                retriever.release()
+            }
+        } catch (e: Exception) {
+            // Tags unreadable: folder/file-name data still lists
+            // and plays the file.
+        }
+        val artist = file.mediaArtist ?: tagArtist
+            ?: file.folderArtist
+        return Track(
+            id = LOCAL_TRACK_PREFIX + MessageDigest
+                .getInstance("SHA-256")
+                .digest(
+                    "${file.relativePath}/${file.displayName}"
+                        .toByteArray(Charsets.UTF_8),
+                )
+                .joinToString("") { "%02x".format(it) }
+                .take(24),
+            title = file.mediaTitle ?: tagTitle ?: nameTitle,
+            artist = artist,
+            albumArtist = file.mediaAlbumArtist
+                ?: file.folderArtist ?: artist,
+            album = file.mediaAlbum ?: tagAlbum
+                ?: file.folderAlbum,
+            durationSeconds = durationMs?.let { it / 1000L },
+            trackNumber = mediaTrackNumber ?: nameTrackNumber,
+            discNumber = mediaDisc ?: file.folderDisc,
+            suffix = suffix,
+            genre = genre,
+            year = year,
+            sizeBytes = file.sizeBytes,
+        )
+    }
+
+    private fun normalizeForMatch(raw: String?): String =
+        (raw ?: "").lowercase()
+            .filter { it.isLetterOrDigit() }
+
+    /**
+     * Matches a scanned file to a server track by title, then
+     * artist/album/track-number agreement. Ambiguous matches
+     * (same title, no agreeing field) stay local-only rather
+     * than guessing a wrong server identity.
+     */
+    private fun matchKnownTrack(
+        parsed: Track,
+        file: ScannedFile,
+        knownByTitle: Map<String, List<Track>>,
+    ): Track? {
+        val candidates = knownByTitle[
+            normalizeForMatch(parsed.title)
+        ].orEmpty()
+        if (candidates.isEmpty()) return null
+        fun agrees(candidate: Track): Int {
+            var score = 0
+            val artists = listOfNotNull(
+                normalizeForMatch(parsed.artist)
+                    .takeIf { it.isNotEmpty() },
+                normalizeForMatch(parsed.albumArtist)
+                    .takeIf { it.isNotEmpty() },
+            )
+            if (artists.isNotEmpty() &&
+                (normalizeForMatch(candidate.artist) in artists ||
+                    normalizeForMatch(candidate.albumArtist)
+                    in artists)
+            ) {
+                score += 2
+            }
+            if (normalizeForMatch(parsed.album).isNotEmpty() &&
+                normalizeForMatch(parsed.album) ==
+                normalizeForMatch(candidate.album)
+            ) {
+                score += 2
+            }
+            if (parsed.trackNumber != null &&
+                parsed.trackNumber == candidate.trackNumber
+            ) {
+                score += 1
+            }
+            if (candidate.sizeBytes != null &&
+                candidate.sizeBytes == file.sizeBytes
+            ) {
+                score += 2
+            }
+            val parsedDuration = parsed.durationSeconds
+            val candidateDuration = candidate.durationSeconds
+            if (parsedDuration != null &&
+                candidateDuration != null &&
+                kotlin.math.abs(
+                    parsedDuration - candidateDuration,
+                ) <= 2L
+            ) {
+                score += 1
+            }
+            return score
+        }
+        val scored = candidates.map { it to agrees(it) }
+            .sortedByDescending { it.second }
+        val best = scored.first()
+        if (best.second < 2) return null
+        // A tie at the top is ambiguous unless it is the same
+        // track listed twice.
+        val tied = scored.filter { it.second == best.second }
+            .map { it.first.id }.distinct()
+        return if (tied.size == 1) best.first else null
     }
 
     /** Stable server identity: survives display-name changes. */
@@ -895,7 +1356,7 @@ class DownloadManager(context: Context) {
     ): DownloadedTrack {
         return when (location) {
             DownloadLocation.SHARED_MUSIC -> {
-                val relativePath = sharedRelativePath(server.name, track)
+                val relativePath = sharedRelativePath(track)
                 val displayName = sharedDisplayName(track, suffix)
                 val uri = publishToMediaStore(
                     source, displayName, relativePath, suffix,
@@ -918,7 +1379,6 @@ class DownloadManager(context: Context) {
                     )
                 val relativeParts = listOf(
                     "cwMusic",
-                    sanitizePathPart(server.name),
                     sanitizePathPart(
                         track.albumArtist ?: track.artist
                             ?: "알 수 없는 아티스트",
@@ -967,15 +1427,18 @@ class DownloadManager(context: Context) {
     }
 
     /**
-     * Spec 4.1 shared path: Music/cwMusic/{서버명}/{앨범 아티스트}/
-     * {앨범명}, album artist falling back to track artist.
-     * Multi-disc subfolder only when a later disc is known.
+     * Shared path: Music/cwMusic/{앨범 아티스트}/{앨범명}, album
+     * artist falling back to track artist. The server name is
+     * not a path segment: for the cw Music server it duplicated
+     * the app folder (Music/cwMusic/cw Music/...). Older files
+     * under Music/cwMusic/{서버명}/... are still recognised by
+     * [scanSharedDownloads]. Multi-disc subfolder only when a
+     * later disc is known.
      */
-    private fun sharedRelativePath(serverName: String, track: Track): String {
+    private fun sharedRelativePath(track: Track): String {
         val parts = mutableListOf(
             Environment.DIRECTORY_MUSIC,
             "cwMusic",
-            sanitizePathPart(serverName),
             sanitizePathPart(track.albumArtist ?: track.artist ?: "알 수 없는 아티스트"),
             sanitizePathPart(track.album ?: "알 수 없는 앨범"),
         )
@@ -1061,7 +1524,7 @@ class DownloadManager(context: Context) {
 
     /**
      * Publishes into a SAF tree (user folder / SD card, spec 4.1),
-     * creating the cwMusic/{서버}/{아티스트}/{앨범} subfolders.
+     * creating the cwMusic/{아티스트}/{앨범} subfolders.
      * Same-name collisions get a " (2)" suffix instead of
      * overwriting an unrelated file.
      */
@@ -1415,8 +1878,13 @@ class DownloadManager(context: Context) {
         return missing
     }
 
+    /** True for scanned files with no matched server track. */
+    fun isLocalOnlyTrack(trackId: String): Boolean =
+        trackId.startsWith(LOCAL_TRACK_PREFIX)
+
     private companion object {
         const val DOWNLOAD_NOTIFICATION_ID = 4201
+        const val LOCAL_TRACK_PREFIX = "local:"
     }
 
     private fun fileFor(entry: DownloadedTrack): File =
