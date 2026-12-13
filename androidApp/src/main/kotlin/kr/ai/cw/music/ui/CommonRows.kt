@@ -293,7 +293,10 @@ fun AlbumRow(album: Album, coverUrl: String?, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(
+                horizontal = if (compact) 8.dp else 16.dp,
+                vertical = if (compact) 6.dp else 8.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CoverImage(coverUrl = coverUrl, label = album.name)
@@ -620,6 +623,10 @@ fun TrackRow(
     selectionMode: Boolean = false,
     selected: Boolean = false,
     onToggleSelect: (() -> Unit)? = null,
+    // Compact rows (queue) shrink padding and icon targets so
+    // the title column keeps real width next to extra row
+    // buttons (drag handle / remove).
+    compact: Boolean = false,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var showRating by remember { mutableStateOf(false) }
@@ -665,7 +672,11 @@ fun TrackRow(
                     .semantics { contentDescription = selectLabel },
             )
         }
-        CoverImage(coverUrl = coverUrl, label = track.album ?: track.title)
+        CoverImage(
+            coverUrl = coverUrl,
+            label = track.album ?: track.title,
+            size = if (compact) 44.dp else 48.dp,
+        )
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -742,7 +753,10 @@ fun TrackRow(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 modifier = Modifier
-                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .sizeIn(
+                        minWidth = if (compact) 40.dp else 48.dp,
+                        minHeight = if (compact) 40.dp else 48.dp,
+                    )
                     .clickable {
                         starred = !starred
                         val action = onToggleStar
@@ -761,7 +775,10 @@ fun TrackRow(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .sizeIn(
+                        minWidth = if (compact) 40.dp else 48.dp,
+                        minHeight = if (compact) 40.dp else 48.dp,
+                    )
                         .clickable { menuExpanded = true }
                         .semantics { contentDescription = menuLabel }
                         .padding(8.dp),

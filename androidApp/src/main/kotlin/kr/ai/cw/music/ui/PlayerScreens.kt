@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -1296,8 +1297,7 @@ private fun LyricsPanel(
  * already-played tracks dimmed, current track highlighted,
  * auto-selected tracks marked, auto-selection switch, drag
  * reorder (≡ handle), swipe-left removal, multi-remove,
- * clear-all and jump-to-current. Up/down buttons remain as the
- * accessible alternative to dragging.
+ * clear-all and jump-to-current.
  */
 @Composable
 fun QueueScreen(
@@ -1328,6 +1328,10 @@ fun QueueScreen(
     var autoScrollDir by remember { mutableIntStateOf(0) }
     var lastDragTotal by remember { mutableFloatStateOf(0f) }
     var dragRowHeightPx by remember { mutableFloatStateOf(180f) }
+    // Sub-row remainder of the drag offset, applied as a
+    // translation so the dragged row follows the finger
+    // between whole-row swaps instead of jumping.
+    var dragResidualPx by remember { mutableFloatStateOf(0f) }
     var listRootY by remember { mutableFloatStateOf(0f) }
     var listHeightPx by remember { mutableFloatStateOf(0f) }
     val queueListState = rememberLazyListState()
@@ -1337,14 +1341,24 @@ fun QueueScreen(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onBack) { Text(stringResource(R.string.common_back)) }
+            TextButton(
+                onClick = onBack,
+                contentPadding = PaddingValues(
+                    horizontal = 6.dp, vertical = 8.dp,
+                ),
+            ) { Text(stringResource(R.string.common_back)) }
             Text(
                 text = stringResource(R.string.queue_title),
                 style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.weight(1f),
             )
             if (playback.queue.isNotEmpty()) {
                 TextButton(
+                    contentPadding = PaddingValues(
+                        horizontal = 6.dp, vertical = 8.dp,
+                    ),
                     onClick = {
                         val target = playback.currentIndex
                         if (target >= 0) {
@@ -1357,6 +1371,9 @@ fun QueueScreen(
                     Text(stringResource(R.string.queue_jump_current))
                 }
                 TextButton(
+                    contentPadding = PaddingValues(
+                        horizontal = 6.dp, vertical = 8.dp,
+                    ),
                     onClick = {
                         selectionMode = !selectionMode
                         if (!selectionMode) {
@@ -1364,7 +1381,12 @@ fun QueueScreen(
                         }
                     },
                 ) { Text(stringResource(R.string.common_select)) }
-                TextButton(onClick = { showClearConfirm = true }) {
+                TextButton(
+                    contentPadding = PaddingValues(
+                        horizontal = 6.dp, vertical = 8.dp,
+                    ),
+                    onClick = { showClearConfirm = true },
+                ) {
                     Text(stringResource(R.string.queue_clear))
                 }
             }
@@ -1424,8 +1446,6 @@ fun QueueScreen(
         } else {
             val recommendedLabel = stringResource(R.string.queue_recommended)
             val removeLabel = stringResource(R.string.a11y_queue_remove)
-            val moveUpLabel = stringResource(R.string.a11y_move_up)
-            val moveDownLabel = stringResource(R.string.a11y_move_down)
             val stableKeys = remember(playback.queue) {
                 val seen = mutableMapOf<String, Int>()
                 playback.queue.map { track ->
@@ -1438,14 +1458,20 @@ fun QueueScreen(
                 val start = dragStartIndex ?: return
                 val from = draggingIndex ?: return
                 if (from !in playback.queue.indices) return
-                val steps = ((totalDrag + dragScrollCompensation) /
-                    dragRowHeightPx).roundToInt()
+                val total = totalDrag + dragScrollCompensation
+                val steps = (total / dragRowHeightPx).roundToInt()
                 val target = (start + steps)
                     .coerceIn(0, playback.queue.lastIndex)
                 if (target != from) {
                     playback.moveInQueueTo(from, target)
                     draggingIndex = target
                 }
+                dragResidualPx = (total -
+                    (target - start) * dragRowHeightPx)
+                    .coerceIn(
+                        -dragRowHeightPx * 0.6f,
+                        dragRowHeightPx * 0.6f,
+                    )
             }
             LaunchedEffect(autoScrollDir, draggingIndex != null) {
                 if (autoScrollDir == 0 || draggingIndex == null) {
@@ -1462,6 +1488,10 @@ fun QueueScreen(
             }
             LazyColumn(
                 state = queueListState,
+                // While a row is held by its handle, the list
+                // itself must not scroll under the finger;
+                // edge auto-scroll is programmatic (scrollBy).
+                userScrollEnabled = draggingIndex == null,
                 modifier = Modifier
                     .fillMaxSize()
                     .onGloballyPositioned { coordinates ->
@@ -1481,6 +1511,9 @@ fun QueueScreen(
                     }
                     Row(
                         modifier = Modifier
+                            // Other rows glide aside when the
+                            // dragged row swaps past them.
+                            .animateItem()
                             .fillMaxWidth()
                             .onSizeChanged { size ->
                                 if (size.height > 0) {
@@ -1491,6 +1524,12 @@ fun QueueScreen(
                             .dragLifted(draggingIndex == index)
                             .graphicsLayer {
                                 translationX = swipeOffset
+                                translationY =
+                                    if (draggingIndex == index) {
+                                        dragResidualPx
+                                    } else {
+                                        0f
+                                    }
                             }
                             .then(
                                 if (selectionMode) {
@@ -1568,6 +1607,7 @@ fun QueueScreen(
                                             selectedIndexes + index
                                         }
                                 },
+                                compact = true,
                             )
                             if (track.id in playback.autoSelectedIds) {
                                 Text(
@@ -1589,6 +1629,7 @@ fun QueueScreen(
                                     dragStartIndex = index
                                     dragScrollCompensation = 0f
                                     lastDragTotal = 0f
+                                    dragResidualPx = 0f
                                     autoScrollDir = 0
                                 } else {
                                     autoScrollDir = 0
@@ -1617,18 +1658,9 @@ fun QueueScreen(
                                 dragStartIndex = null
                                 dragScrollCompensation = 0f
                                 lastDragTotal = 0f
+                                dragResidualPx = 0f
                             },
                         )
-                        QueueEditButton(
-                            text = "↑",
-                            label = moveUpLabel,
-                            enabled = index > 0,
-                        ) { playback.moveInQueue(index, -1) }
-                        QueueEditButton(
-                            text = "↓",
-                            label = moveDownLabel,
-                            enabled = index < playback.queue.lastIndex,
-                        ) { playback.moveInQueue(index, 1) }
                         QueueEditButton(
                             text = "✕",
                             label = removeLabel,
@@ -1668,12 +1700,21 @@ private fun QueueEditButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    TextButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.semantics { contentDescription = label },
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
     ) {
-        Text(text = text)
+        Text(
+            text = text,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
     }
 }
 
@@ -1728,6 +1769,6 @@ private fun QueueDragHandle(
                 }
             }
             .semantics { contentDescription = dragLabel }
-            .padding(horizontal = 8.dp, vertical = 12.dp),
+            .padding(horizontal = 6.dp, vertical = 12.dp),
     )
 }

@@ -47,6 +47,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -1030,6 +1031,11 @@ fun PlaylistDetailScreen(
     var dragRowHeightPx by remember(session, playlist.id) {
         mutableFloatStateOf(180f)
     }
+    // Sub-row drag remainder: the dragged row follows the
+    // finger between whole-row swaps (same as queue).
+    var dragResidualPx by remember(session, playlist.id) {
+        mutableFloatStateOf(0f)
+    }
     var listRootY by remember(session, playlist.id) {
         mutableFloatStateOf(0f)
     }
@@ -1468,9 +1474,10 @@ fun PlaylistDetailScreen(
                         val order = (dragOrder ?: current.tracks)
                             .toMutableList()
                         if (from !in order.indices) return
-                        val steps = ((totalDrag +
-                            dragScrollCompensation) /
-                            dragRowHeightPx).roundToInt()
+                        val total = totalDrag +
+                            dragScrollCompensation
+                        val steps = (total / dragRowHeightPx)
+                            .roundToInt()
                         val to = (start + steps)
                             .coerceIn(0, order.lastIndex)
                         if (to != from) {
@@ -1479,6 +1486,12 @@ fun PlaylistDetailScreen(
                             dragOrder = order
                             draggingIndex = to
                         }
+                        dragResidualPx = (total -
+                            (to - start) * dragRowHeightPx)
+                            .coerceIn(
+                                -dragRowHeightPx * 0.6f,
+                                dragRowHeightPx * 0.6f,
+                            )
                     }
                     // Hold near the top/bottom edge to keep
                     // scrolling (and moving) through long lists.
@@ -1504,6 +1517,10 @@ fun PlaylistDetailScreen(
                     }
                     LazyColumn(
                         state = playlistListState,
+                        // No list scrolling under the finger
+                        // while a row is held; edge
+                        // auto-scroll stays programmatic.
+                        userScrollEnabled = draggingIndex == null,
                         modifier = Modifier
                             .fillMaxSize()
                             .onGloballyPositioned { coordinates ->
@@ -1529,6 +1546,7 @@ fun PlaylistDetailScreen(
                                 }
                             Row(
                                 modifier = Modifier
+                                    .animateItem()
                                     .fillMaxWidth()
                                     .onSizeChanged { size ->
                                         if (size.height > 0) {
@@ -1538,7 +1556,17 @@ fun PlaylistDetailScreen(
                                     }
                                     .dragLifted(
                                         draggingIndex == index,
-                                    ),
+                                    )
+                                    .graphicsLayer {
+                                        translationY =
+                                            if (draggingIndex ==
+                                                index
+                                            ) {
+                                                dragResidualPx
+                                            } else {
+                                                0f
+                                            }
+                                    },
                                 verticalAlignment =
                                     Alignment.CenterVertically,
                             ) {
@@ -1618,6 +1646,7 @@ fun PlaylistDetailScreen(
                                                 dragScrollCompensation =
                                                     0f
                                                 lastDragTotal = 0f
+                                                dragResidualPx = 0f
                                                 autoScrollDir = 0
                                             } else {
                                                 autoScrollDir = 0
@@ -1648,6 +1677,7 @@ fun PlaylistDetailScreen(
                                             dragStartIndex = null
                                             dragScrollCompensation = 0f
                                             lastDragTotal = 0f
+                                            dragResidualPx = 0f
                                             val order = dragOrder
                                             if (order != null &&
                                                 order.map { it.id } !=
