@@ -60,7 +60,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1007,34 +1006,14 @@ fun PlaylistDetailScreen(
     var dragOrder by remember(session, playlist.id) {
         mutableStateOf<List<Track>?>(null)
     }
-    // Row currently pressed/dragged via its ≡ handle; lifted
-    // visually (shadow/scale/highlight) while held.
-    var draggingIndex by remember(session, playlist.id) {
-        mutableStateOf<Int?>(null)
-    }
-    // Continuous multi-row drag: target is computed from the
-    // index where the drag started plus the accumulated
-    // offset (not from the current index, which would
-    // double-count), plus edge auto-scroll compensation.
-    var dragStartIndex by remember(session, playlist.id) {
-        mutableStateOf<Int?>(null)
-    }
-    var dragScrollCompensation by remember(session, playlist.id) {
-        mutableFloatStateOf(0f)
-    }
-    var autoScrollDir by remember(session, playlist.id) {
-        mutableIntStateOf(0)
-    }
-    var lastDragTotal by remember(session, playlist.id) {
-        mutableFloatStateOf(0f)
+    // Shared drag-reorder state (see ReorderDragState):
+    // finger offset + auto-scroll compensation from the
+    // start index, anti-windup at the boundaries.
+    val dragState = remember(session, playlist.id) {
+        ReorderDragState()
     }
     var dragRowHeightPx by remember(session, playlist.id) {
         mutableFloatStateOf(180f)
-    }
-    // Sub-row drag remainder: the dragged row follows the
-    // finger between whole-row swaps (same as queue).
-    var dragResidualPx by remember(session, playlist.id) {
-        mutableFloatStateOf(0f)
     }
     var listRootY by remember(session, playlist.id) {
         mutableFloatStateOf(0f)
@@ -1359,18 +1338,6 @@ fun PlaylistDetailScreen(
                     },
                     showDownloadedOnly = true,
                 )
-                if (pref.sort == SortKeys.SERVER &&
-                    !current.playlist.readOnly
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.playlists_reorder_hint,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                }
                 if (selectionMode) {
                     MultiSelectBar(
                         selectedCount = selectedTracks.size,
@@ -1468,51 +1435,51 @@ fun PlaylistDetailScreen(
                             "${track.id}#$occurrence"
                         }
                     }
-                    fun applyDrag(totalDrag: Float) {
-                        val start = dragStartIndex ?: return
-                        val from = draggingIndex ?: return
-                        val order = (dragOrder ?: current.tracks)
-                            .toMutableList()
-                        if (from !in order.indices) return
-                        val total = totalDrag +
-                            dragScrollCompensation
-                        val steps = (total / dragRowHeightPx)
-                            .roundToInt()
-                        val to = (start + steps)
-                            .coerceIn(0, order.lastIndex)
-                        if (to != from) {
-                            val moved = order.removeAt(from)
-                            order.add(to, moved)
-                            dragOrder = order
-                            draggingIndex = to
+                    val moveDragged: (Int, Int) -> Unit =
+                        { from, to ->
+                            val order = (dragOrder
+                                ?: current.tracks).toMutableList()
+                            if (from in order.indices &&
+                                to in order.indices
+                            ) {
+                                val moved = order.removeAt(from)
+                                order.add(to, moved)
+                                dragOrder = order
+                            }
                         }
-                        dragResidualPx = (total -
-                            (to - start) * dragRowHeightPx)
-                            .coerceIn(
-                                -dragRowHeightPx * 0.6f,
-                                dragRowHeightPx * 0.6f,
-                            )
-                    }
-                    // Hold near the top/bottom edge to keep
-                    // scrolling (and moving) through long lists.
+                    val currentMove by rememberUpdatedState(
+                        moveDragged,
+                    )
+                    val currentCount by rememberUpdatedState(
+                        visibleTracks.size,
+                    )
+                    val currentRowHeight by rememberUpdatedState(
+                        dragRowHeightPx,
+                    )
+                    // Hold near the top/bottom edge (moving
+                    // toward it) to keep scrolling through
+                    // long lists; compensation is exact and
+                    // anti-windup lives in ReorderDragState.
                     LaunchedEffect(
-                        autoScrollDir,
-                        draggingIndex != null,
+                        dragState.autoScrollDir,
+                        dragState.isDragging,
                     ) {
-                        if (autoScrollDir == 0 ||
-                            draggingIndex == null
-                        ) {
+                        val dir = dragState.autoScrollDir
+                        if (dir == 0 || !dragState.isDragging) {
                             return@LaunchedEffect
                         }
                         while (true) {
                             delay(16)
                             val consumed =
-                                playlistListState.scrollBy(
-                                    autoScrollDir * 28f,
-                                )
+                                playlistListState.scrollBy(dir * 24f)
                             if (consumed == 0f) break
-                            dragScrollCompensation += consumed
-                            applyDrag(lastDragTotal)
+                            dragState.onAutoScrollConsumed(
+                                consumed,
+                                currentCount,
+                                currentRowHeight,
+                                currentMove,
+                            )
+                            if (dragState.autoScrollDir == 0) break
                         }
                     }
                     LazyColumn(
@@ -1520,7 +1487,7 @@ fun PlaylistDetailScreen(
                         // No list scrolling under the finger
                         // while a row is held; edge
                         // auto-scroll stays programmatic.
-                        userScrollEnabled = draggingIndex == null,
+                        userScrollEnabled = !dragState.isDragging,
                         modifier = Modifier
                             .fillMaxSize()
                             .onGloballyPositioned { coordinates ->
@@ -1530,6 +1497,29 @@ fun PlaylistDetailScreen(
                                     coordinates.size.height.toFloat()
                             },
                     ) {
+                        // Hint lives inside the list so a row
+                        // dragged to the top renders over it
+                        // (zIndex) instead of sliding under a
+                        // fixed layer above the clipped list.
+                        if (pref.sort == SortKeys.SERVER &&
+                            !current.playlist.readOnly
+                        ) {
+                            item(key = "__reorder_hint") {
+                                Text(
+                                    text = stringResource(
+                                        R.string.playlists_reorder_hint,
+                                    ),
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    modifier = Modifier.padding(
+                                        horizontal = 16.dp,
+                                        vertical = 4.dp,
+                                    ),
+                                )
+                            }
+                        }
                         itemsIndexed(
                             visibleTracks,
                             key = { index, _ -> stableKeys[index] },
@@ -1544,9 +1534,21 @@ fun PlaylistDetailScreen(
                                         it.id == track.id
                                     }
                                 }
+                            val isDraggedRow =
+                                dragState.draggingIndex == index
                             Row(
                                 modifier = Modifier
-                                    .animateItem()
+                                    // animateItem on the dragged
+                                    // row fights its residual
+                                    // translation (content swims);
+                                    // only neighbours glide.
+                                    .then(
+                                        if (isDraggedRow) {
+                                            Modifier
+                                        } else {
+                                            Modifier.animateItem()
+                                        },
+                                    )
                                     .fillMaxWidth()
                                     .onSizeChanged { size ->
                                         if (size.height > 0) {
@@ -1554,15 +1556,11 @@ fun PlaylistDetailScreen(
                                                 size.height.toFloat()
                                         }
                                     }
-                                    .dragLifted(
-                                        draggingIndex == index,
-                                    )
+                                    .dragLifted(isDraggedRow)
                                     .graphicsLayer {
                                         translationY =
-                                            if (draggingIndex ==
-                                                index
-                                            ) {
-                                                dragResidualPx
+                                            if (isDraggedRow) {
+                                                dragState.residualPx
                                             } else {
                                                 0f
                                             }
@@ -1637,47 +1635,37 @@ fun PlaylistDetailScreen(
                                     !current.playlist.readOnly
                                 ) {
                                     DragHandle(
-                                        lifted =
-                                            draggingIndex == index,
+                                        lifted = isDraggedRow,
                                         onPressedChange = { pressed ->
                                             if (pressed) {
-                                                draggingIndex = index
-                                                dragStartIndex = index
-                                                dragScrollCompensation =
-                                                    0f
-                                                lastDragTotal = 0f
-                                                dragResidualPx = 0f
-                                                autoScrollDir = 0
-                                            } else {
-                                                autoScrollDir = 0
-                                                if (lastDragTotal == 0f) {
-                                                    draggingIndex = null
-                                                    dragStartIndex = null
-                                                }
+                                                // Full reset inside
+                                                // start(): no offset
+                                                // survives a re-grab.
+                                                dragState.start(index)
+                                            } else if (!dragState
+                                                    .hasMoved
+                                            ) {
+                                                dragState.end()
                                             }
                                         },
                                         onDrag = { totalDrag,
                                             pointerRootY ->
-                                            lastDragTotal = totalDrag
-                                            val relativeY =
-                                                pointerRootY - listRootY
-                                            autoScrollDir = when {
-                                                relativeY < 120f -> -1
-                                                listHeightPx > 0f &&
-                                                    relativeY >
-                                                    listHeightPx - 120f ->
-                                                    1
-                                                else -> 0
-                                            }
-                                            applyDrag(totalDrag)
+                                            dragState.onDrag(
+                                                fingerTotal = totalDrag,
+                                                pointerRelativeY =
+                                                    pointerRootY -
+                                                        listRootY,
+                                                listHeightPx =
+                                                    listHeightPx,
+                                                itemCount =
+                                                    visibleTracks.size,
+                                                rowHeightPx =
+                                                    dragRowHeightPx,
+                                                move = moveDragged,
+                                            )
                                         },
                                         onDragEnd = {
-                                            autoScrollDir = 0
-                                            draggingIndex = null
-                                            dragStartIndex = null
-                                            dragScrollCompensation = 0f
-                                            lastDragTotal = 0f
-                                            dragResidualPx = 0f
+                                            dragState.end()
                                             val order = dragOrder
                                             if (order != null &&
                                                 order.map { it.id } !=

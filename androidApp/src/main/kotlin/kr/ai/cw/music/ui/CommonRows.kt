@@ -27,6 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +56,7 @@ import coil3.request.ImageRequest
 import kr.ai.cw.music.shared.model.Album
 import kr.ai.cw.music.shared.model.Artist
 import kr.ai.cw.music.shared.model.Track
+import kotlin.math.roundToInt
 
 
 /**
@@ -82,7 +85,7 @@ fun Modifier.dragLifted(lifted: Boolean): Modifier {
     )
     val shape = RoundedCornerShape(12.dp)
     return this
-        .zIndex(if (lifted) 1f else 0f)
+        .zIndex(if (lifted) 10f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
@@ -100,6 +103,147 @@ fun Modifier.dragLifted(lifted: Boolean): Modifier {
                 Modifier
             },
         )
+}
+
+
+/**
+ * Shared drag-reorder state for playlist and queue.
+ *
+ * Model: total offset = finger travel + auto-scroll
+ * compensation, measured from the index where the drag
+ * started. The dragged row is placed at the nearest whole
+ * row (list order is swapped to match) and [residualPx]
+ * carries the sub-row remainder as a translation, so the
+ * row follows the finger continuously. Callers must apply
+ * animateItem() only to non-dragged rows: animating the
+ * dragged row's placement fights the residual translation
+ * and makes its content swim.
+ *
+ * Anti-windup: the total is clamped to the reachable range
+ * and any excess is folded back into the compensation, so
+ * pushing past the first/last row (or auto-scrolling into
+ * the boundary) never accumulates hidden offset that would
+ * pin the row on the next drag. Auto-scroll only runs
+ * while the finger is at an edge, moving toward that edge,
+ * and the row can still move further that way; grabbing a
+ * row near the top and dragging down therefore never
+ * scrolls the list under a stationary row.
+ */
+class ReorderDragState {
+    var draggingIndex by mutableStateOf<Int?>(null)
+        private set
+    var residualPx by mutableFloatStateOf(0f)
+        private set
+    var autoScrollDir by mutableIntStateOf(0)
+        private set
+
+    private var startIndex: Int? = null
+    private var scrollCompensation = 0f
+    private var lastFingerTotal = 0f
+    private var lastDelta = 0f
+
+    val isDragging: Boolean get() = draggingIndex != null
+    val hasMoved: Boolean
+        get() = lastFingerTotal != 0f || scrollCompensation != 0f
+
+    /** Full reset, then begin dragging [index]. */
+    fun start(index: Int) {
+        end()
+        draggingIndex = index
+        startIndex = index
+    }
+
+    /** Clear every piece of drag state. */
+    fun end() {
+        draggingIndex = null
+        startIndex = null
+        residualPx = 0f
+        autoScrollDir = 0
+        scrollCompensation = 0f
+        lastFingerTotal = 0f
+        lastDelta = 0f
+    }
+
+    fun onDrag(
+        fingerTotal: Float,
+        pointerRelativeY: Float,
+        listHeightPx: Float,
+        itemCount: Int,
+        rowHeightPx: Float,
+        move: (from: Int, to: Int) -> Unit,
+    ) {
+        if (!isDragging) return
+        lastDelta = fingerTotal - lastFingerTotal
+        lastFingerTotal = fingerTotal
+        apply(itemCount, rowHeightPx, move)
+        updateAutoScroll(pointerRelativeY, listHeightPx, itemCount)
+    }
+
+    fun onAutoScrollConsumed(
+        consumed: Float,
+        itemCount: Int,
+        rowHeightPx: Float,
+        move: (from: Int, to: Int) -> Unit,
+    ) {
+        if (!isDragging || consumed == 0f) return
+        scrollCompensation += consumed
+        apply(itemCount, rowHeightPx, move)
+        val current = draggingIndex ?: return
+        if ((autoScrollDir < 0 && current <= 0) ||
+            (autoScrollDir > 0 && current >= itemCount - 1)
+        ) {
+            autoScrollDir = 0
+        }
+    }
+
+    private fun apply(
+        itemCount: Int,
+        rowHeightPx: Float,
+        move: (from: Int, to: Int) -> Unit,
+    ) {
+        val start = startIndex ?: return
+        val current = draggingIndex ?: return
+        if (itemCount <= 0 || rowHeightPx <= 0f) return
+        val minTotal = -start * rowHeightPx
+        val maxTotal = (itemCount - 1 - start) * rowHeightPx
+        val raw = lastFingerTotal + scrollCompensation
+        val total = raw.coerceIn(
+            minTotal - rowHeightPx * 0.45f,
+            maxTotal + rowHeightPx * 0.45f,
+        )
+        if (total != raw) {
+            // Fold the clamped excess back so reversing
+            // direction responds immediately.
+            scrollCompensation += total - raw
+        }
+        val target = (start + (total / rowHeightPx).roundToInt())
+            .coerceIn(0, itemCount - 1)
+        if (target != current) {
+            move(current, target)
+            draggingIndex = target
+        }
+        residualPx = total - (target - start) * rowHeightPx
+    }
+
+    private fun updateAutoScroll(
+        pointerRelativeY: Float,
+        listHeightPx: Float,
+        itemCount: Int,
+    ) {
+        val current = draggingIndex ?: run {
+            autoScrollDir = 0
+            return
+        }
+        val edgePx = 96f
+        autoScrollDir = when {
+            pointerRelativeY < edgePx &&
+                current > 0 && lastDelta <= 0f -> -1
+            listHeightPx > 0f &&
+                pointerRelativeY > listHeightPx - edgePx &&
+                current < itemCount - 1 && lastDelta >= 0f -> 1
+            else -> 0
+        }
+    }
 }
 
 /**

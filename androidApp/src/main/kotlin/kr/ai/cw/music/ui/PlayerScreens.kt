@@ -25,7 +25,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
-import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.semantics.semantics
@@ -1315,23 +1314,9 @@ fun QueueScreen(
     var selectedIndexes by remember {
         mutableStateOf<Set<Int>>(emptySet())
     }
-    // Row currently pressed/dragged via its ≡ handle; lifted
-    // visually (shadow/scale/highlight) while held.
-    var draggingIndex by remember { mutableStateOf<Int?>(null) }
-    // Continuous multi-row drag from the start index plus
-    // accumulated offset, with edge auto-scroll compensation
-    // (same approach as playlist reorder).
-    var dragStartIndex by remember { mutableStateOf<Int?>(null) }
-    var dragScrollCompensation by remember {
-        mutableFloatStateOf(0f)
-    }
-    var autoScrollDir by remember { mutableIntStateOf(0) }
-    var lastDragTotal by remember { mutableFloatStateOf(0f) }
+    // Shared drag-reorder state (see ReorderDragState).
+    val dragState = remember { ReorderDragState() }
     var dragRowHeightPx by remember { mutableFloatStateOf(180f) }
-    // Sub-row remainder of the drag offset, applied as a
-    // translation so the dragged row follows the finger
-    // between whole-row swaps instead of jumping.
-    var dragResidualPx by remember { mutableFloatStateOf(0f) }
     var listRootY by remember { mutableFloatStateOf(0f) }
     var listHeightPx by remember { mutableFloatStateOf(0f) }
     val queueListState = rememberLazyListState()
@@ -1407,12 +1392,6 @@ fun QueueScreen(
                 onCheckedChange = onAutoSelectChange,
             )
         }
-        Text(
-            text = stringResource(R.string.queue_swipe_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
         if (selectionMode && playback.queue.isNotEmpty()) {
             MultiSelectBar(
                 selectedCount = selectedIndexes.size,
@@ -1454,36 +1433,36 @@ fun QueueScreen(
                     "${track.id}#$occurrence"
                 }
             }
-            fun applyQueueDrag(totalDrag: Float) {
-                val start = dragStartIndex ?: return
-                val from = draggingIndex ?: return
-                if (from !in playback.queue.indices) return
-                val total = totalDrag + dragScrollCompensation
-                val steps = (total / dragRowHeightPx).roundToInt()
-                val target = (start + steps)
-                    .coerceIn(0, playback.queue.lastIndex)
-                if (target != from) {
-                    playback.moveInQueueTo(from, target)
-                    draggingIndex = target
-                }
-                dragResidualPx = (total -
-                    (target - start) * dragRowHeightPx)
-                    .coerceIn(
-                        -dragRowHeightPx * 0.6f,
-                        dragRowHeightPx * 0.6f,
-                    )
+            val moveDragged: (Int, Int) -> Unit = { from, to ->
+                playback.moveInQueueTo(from, to)
             }
-            LaunchedEffect(autoScrollDir, draggingIndex != null) {
-                if (autoScrollDir == 0 || draggingIndex == null) {
+            val currentMove by rememberUpdatedState(moveDragged)
+            val currentCount by rememberUpdatedState(
+                playback.queue.size,
+            )
+            val currentRowHeight by rememberUpdatedState(
+                dragRowHeightPx,
+            )
+            LaunchedEffect(
+                dragState.autoScrollDir,
+                dragState.isDragging,
+            ) {
+                val dir = dragState.autoScrollDir
+                if (dir == 0 || !dragState.isDragging) {
                     return@LaunchedEffect
                 }
                 while (true) {
                     delay(16)
                     val consumed =
-                        queueListState.scrollBy(autoScrollDir * 28f)
+                        queueListState.scrollBy(dir * 24f)
                     if (consumed == 0f) break
-                    dragScrollCompensation += consumed
-                    applyQueueDrag(lastDragTotal)
+                    dragState.onAutoScrollConsumed(
+                        consumed,
+                        currentCount,
+                        currentRowHeight,
+                        currentMove,
+                    )
+                    if (dragState.autoScrollDir == 0) break
                 }
             }
             LazyColumn(
@@ -1491,7 +1470,7 @@ fun QueueScreen(
                 // While a row is held by its handle, the list
                 // itself must not scroll under the finger;
                 // edge auto-scroll is programmatic (scrollBy).
-                userScrollEnabled = draggingIndex == null,
+                userScrollEnabled = !dragState.isDragging,
                 modifier = Modifier
                     .fillMaxSize()
                     .onGloballyPositioned { coordinates ->
@@ -1500,6 +1479,23 @@ fun QueueScreen(
                             coordinates.size.height.toFloat()
                     },
             ) {
+                // Hint inside the list: a row dragged to the
+                // top renders over it instead of under a
+                // fixed layer above the clipped list.
+                item(key = "__reorder_hint") {
+                    Text(
+                        text = stringResource(
+                            R.string.queue_swipe_hint,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        modifier = Modifier.padding(
+                            horizontal = 16.dp,
+                            vertical = 4.dp,
+                        ),
+                    )
+                }
                 itemsIndexed(
                     playback.queue,
                     key = { index, _ -> stableKeys[index] },
@@ -1509,11 +1505,21 @@ fun QueueScreen(
                     var swipeOffset by remember(itemKey) {
                         mutableFloatStateOf(0f)
                     }
+                    val isDraggedRow =
+                        dragState.draggingIndex == index
                     Row(
                         modifier = Modifier
-                            // Other rows glide aside when the
-                            // dragged row swaps past them.
-                            .animateItem()
+                            // Neighbours glide aside; the
+                            // dragged row must not animateItem
+                            // (placement animation fights its
+                            // residual translation).
+                            .then(
+                                if (isDraggedRow) {
+                                    Modifier
+                                } else {
+                                    Modifier.animateItem()
+                                },
+                            )
                             .fillMaxWidth()
                             .onSizeChanged { size ->
                                 if (size.height > 0) {
@@ -1521,12 +1527,12 @@ fun QueueScreen(
                                         size.height.toFloat()
                                 }
                             }
-                            .dragLifted(draggingIndex == index)
+                            .dragLifted(isDraggedRow)
                             .graphicsLayer {
                                 translationX = swipeOffset
                                 translationY =
-                                    if (draggingIndex == index) {
-                                        dragResidualPx
+                                    if (isDraggedRow) {
+                                        dragState.residualPx
                                     } else {
                                         0f
                                     }
@@ -1622,44 +1628,26 @@ fun QueueScreen(
                             }
                         }
                         QueueDragHandle(
-                            lifted = draggingIndex == index,
+                            lifted = isDraggedRow,
                             onPressedChange = { pressed ->
                                 if (pressed) {
-                                    draggingIndex = index
-                                    dragStartIndex = index
-                                    dragScrollCompensation = 0f
-                                    lastDragTotal = 0f
-                                    dragResidualPx = 0f
-                                    autoScrollDir = 0
-                                } else {
-                                    autoScrollDir = 0
-                                    if (lastDragTotal == 0f) {
-                                        draggingIndex = null
-                                        dragStartIndex = null
-                                    }
+                                    dragState.start(index)
+                                } else if (!dragState.hasMoved) {
+                                    dragState.end()
                                 }
                             },
                             onDrag = { totalDrag, pointerRootY ->
-                                lastDragTotal = totalDrag
-                                val relativeY =
-                                    pointerRootY - listRootY
-                                autoScrollDir = when {
-                                    relativeY < 120f -> -1
-                                    listHeightPx > 0f &&
-                                        relativeY >
-                                        listHeightPx - 120f -> 1
-                                    else -> 0
-                                }
-                                applyQueueDrag(totalDrag)
+                                dragState.onDrag(
+                                    fingerTotal = totalDrag,
+                                    pointerRelativeY =
+                                        pointerRootY - listRootY,
+                                    listHeightPx = listHeightPx,
+                                    itemCount = playback.queue.size,
+                                    rowHeightPx = dragRowHeightPx,
+                                    move = moveDragged,
+                                )
                             },
-                            onDragEnd = {
-                                autoScrollDir = 0
-                                draggingIndex = null
-                                dragStartIndex = null
-                                dragScrollCompensation = 0f
-                                lastDragTotal = 0f
-                                dragResidualPx = 0f
-                            },
+                            onDragEnd = { dragState.end() },
                         )
                         QueueEditButton(
                             text = "✕",
