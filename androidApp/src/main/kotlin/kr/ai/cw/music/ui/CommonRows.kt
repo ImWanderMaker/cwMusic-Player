@@ -1,5 +1,10 @@
 package kr.ai.cw.music.ui
 
+import kr.ai.cw.music.R
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -42,7 +47,13 @@ fun formatPosition(positionMs: Long): String =
 
 @Composable
 fun LoadingBox() {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    val loadingLabel = stringResource(R.string.common_loading)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .semantics { contentDescription = loadingLabel },
+        contentAlignment = Alignment.Center,
+    ) {
         CircularProgressIndicator()
     }
 }
@@ -122,7 +133,7 @@ fun AlbumRow(album: Album, coverUrl: String?, onClick: () -> Unit) {
             val subtitle = listOfNotNull(
                 album.artist,
                 album.year?.toString(),
-                album.songCount?.let { "${it}곡" },
+                album.songCount?.let { stringResource(R.string.common_song_count, it) },
             ).joinToString(" · ")
             if (subtitle.isNotEmpty()) {
                 Text(
@@ -155,7 +166,7 @@ fun ArtistRow(artist: Artist, coverUrl: String?, onClick: () -> Unit) {
             )
             artist.albumCount?.let { count ->
                 Text(
-                    text = "앨범 ${count}개",
+                    text = stringResource(R.string.common_album_count, count),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -241,14 +252,24 @@ fun TrackRow(
             }
         }
         if (isDownloaded) {
+            val downloadedLabel = stringResource(R.string.a11y_downloaded)
             Text(
                 text = "⬇",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 4.dp),
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .semantics { contentDescription = downloadedLabel },
             )
         }
         if (onToggleStar != null) {
+            val favoriteLabel = stringResource(
+                if (track.starred) {
+                    R.string.a11y_favorite_remove
+                } else {
+                    R.string.a11y_favorite_add
+                },
+            )
             Text(
                 text = if (track.starred) "♥" else "♡",
                 style = MaterialTheme.typography.titleMedium,
@@ -258,19 +279,26 @@ fun TrackRow(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .clickable(onClick = onToggleStar)
+                    .semantics {
+                        contentDescription = favoriteLabel
+                    }
                     .padding(8.dp),
             )
         }
         if (menuActions != null) {
             var expanded by remember { mutableStateOf(false) }
             Box {
+                val menuLabel = stringResource(R.string.a11y_track_menu)
                 Text(
                     text = "⋮",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .clickable { expanded = true }
+                        .semantics { contentDescription = menuLabel }
                         .padding(8.dp),
                 )
                 DropdownMenu(
@@ -278,21 +306,21 @@ fun TrackRow(
                     onDismissRequest = { expanded = false },
                 ) {
                     DropdownMenuItem(
-                        text = { Text("지금 재생") },
+                        text = { Text(stringResource(R.string.menu_play_now)) },
                         onClick = {
                             expanded = false
                             menuActions.onPlayNow()
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("다음에 재생") },
+                        text = { Text(stringResource(R.string.menu_play_next)) },
                         onClick = {
                             expanded = false
                             menuActions.onPlayNext()
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("마지막에 재생") },
+                        text = { Text(stringResource(R.string.menu_play_last)) },
                         onClick = {
                             expanded = false
                             menuActions.onPlayLast()
@@ -300,7 +328,7 @@ fun TrackRow(
                     )
                     menuActions.onAddToPlaylist?.let { addToPlaylist ->
                         DropdownMenuItem(
-                            text = { Text("플레이리스트에 추가") },
+                            text = { Text(stringResource(R.string.menu_add_to_playlist)) },
                             onClick = {
                                 expanded = false
                                 addToPlaylist()
@@ -312,9 +340,9 @@ fun TrackRow(
                             text = {
                                 Text(
                                     if (menuActions.isDownloaded) {
-                                        "다운로드 삭제"
+                                        stringResource(R.string.menu_delete_download)
                                     } else {
-                                        "다운로드"
+                                        stringResource(R.string.menu_download)
                                     },
                                 )
                             },
@@ -326,7 +354,7 @@ fun TrackRow(
                     }
                     menuActions.onRemoveFromPlaylist?.let { remove ->
                         DropdownMenuItem(
-                            text = { Text("플레이리스트에서 제거") },
+                            text = { Text(stringResource(R.string.menu_remove_from_playlist)) },
                             onClick = {
                                 expanded = false
                                 remove()

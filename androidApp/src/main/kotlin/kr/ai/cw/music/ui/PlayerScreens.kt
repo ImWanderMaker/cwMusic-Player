@@ -1,5 +1,9 @@
 package kr.ai.cw.music.ui
 
+import kr.ai.cw.music.R
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,10 +84,10 @@ fun FullPlayerScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(modifier = Modifier.fillMaxWidth()) {
-            TextButton(onClick = onBack) { Text("⌄ 닫기") }
+            TextButton(onClick = onBack) { Text(stringResource(R.string.player_close)) }
         }
         if (track == null) {
-            MessageBox("재생 중인 곡이 없습니다.")
+            MessageBox(stringResource(R.string.player_no_track))
             return
         }
 
@@ -140,6 +144,7 @@ fun FullPlayerScreen(
         } else {
             0f
         }
+        val seekLabel = stringResource(R.string.a11y_seek)
         Slider(
             value = fraction,
             onValueChange = { scrubFraction = it },
@@ -152,7 +157,8 @@ fun FullPlayerScreen(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 24.dp),
+                .padding(top = 24.dp)
+                .semantics { contentDescription = seekLabel },
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -180,7 +186,7 @@ fun FullPlayerScreen(
         ) {
             TextButton(onClick = { playback.toggleShuffle() }) {
                 Text(
-                    text = "셔플",
+                    text = stringResource(R.string.player_shuffle),
                     color = if (playback.shuffleEnabled) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -188,20 +194,44 @@ fun FullPlayerScreen(
                     },
                 )
             }
-            TextButton(onClick = { playback.previous() }) { Text("⏮") }
-            TextButton(onClick = { playback.togglePlayPause() }) {
+            val previousLabel = stringResource(R.string.a11y_previous)
+            val playPauseLabel = stringResource(
+                if (playback.isPlaying) {
+                    R.string.a11y_pause
+                } else {
+                    R.string.a11y_play
+                },
+            )
+            val nextLabel = stringResource(R.string.a11y_next)
+            TextButton(
+                onClick = { playback.previous() },
+                modifier = Modifier.semantics {
+                    contentDescription = previousLabel
+                },
+            ) { Text("⏮") }
+            TextButton(
+                onClick = { playback.togglePlayPause() },
+                modifier = Modifier.semantics {
+                    contentDescription = playPauseLabel
+                },
+            ) {
                 Text(
                     text = if (playback.isPlaying) "❚❚" else "▶",
                     style = MaterialTheme.typography.headlineMedium,
                 )
             }
-            TextButton(onClick = { playback.next() }) { Text("⏭") }
+            TextButton(
+                onClick = { playback.next() },
+                modifier = Modifier.semantics {
+                    contentDescription = nextLabel
+                },
+            ) { Text("⏭") }
             TextButton(onClick = { playback.cycleRepeat() }) {
                 Text(
                     text = when (playback.repeatMode) {
-                        RepeatMode.OFF -> "반복"
-                        RepeatMode.ALL -> "반복 전체"
-                        RepeatMode.ONE -> "반복 한곡"
+                        RepeatMode.OFF -> stringResource(R.string.player_repeat)
+                        RepeatMode.ALL -> stringResource(R.string.player_repeat_all)
+                        RepeatMode.ONE -> stringResource(R.string.player_repeat_one)
                     },
                     color = if (playback.repeatMode == RepeatMode.OFF) {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -234,7 +264,8 @@ fun FullPlayerScreen(
                 },
             ) {
                 Text(
-                    text = if (track.starred) "♥ 좋아요" else "♡ 좋아요",
+                    text = (if (track.starred) "♥ " else "♡ ") +
+                        stringResource(R.string.player_favorite),
                     color = if (track.starred) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -244,7 +275,7 @@ fun FullPlayerScreen(
             }
             TextButton(onClick = { showLyrics = !showLyrics }) {
                 Text(
-                    text = "가사",
+                    text = stringResource(R.string.player_lyrics),
                     color = if (showLyrics) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -252,7 +283,7 @@ fun FullPlayerScreen(
                     },
                 )
             }
-            TextButton(onClick = onOpenQueue) { Text("대기열") }
+            TextButton(onClick = onOpenQueue) { Text(stringResource(R.string.player_queue)) }
         }
 
         PlaybackExtrasRow(playback = playback)
@@ -271,7 +302,7 @@ private fun PlaybackExtrasRow(playback: PlaybackController) {
     if (showSleepDialog) {
         AlertDialog(
             onDismissRequest = { showSleepDialog = false },
-            title = { Text("수면 타이머") },
+            title = { Text(stringResource(R.string.player_sleep_timer)) },
             text = {
                 Column {
                     listOf(5, 10, 15, 30, 45, 60).forEach { minutes ->
@@ -280,25 +311,25 @@ private fun PlaybackExtrasRow(playback: PlaybackController) {
                                 playback.setSleepTimer(minutes, false)
                                 showSleepDialog = false
                             },
-                        ) { Text("${minutes}분 후 정지") }
+                        ) { Text(stringResource(R.string.player_sleep_after_minutes, minutes)) }
                     }
                     TextButton(
                         onClick = {
                             playback.setSleepTimer(null, true)
                             showSleepDialog = false
                         },
-                    ) { Text("현재 곡이 끝나면 정지") }
+                    ) { Text(stringResource(R.string.player_sleep_at_track_end)) }
                     TextButton(
                         onClick = {
                             playback.cancelSleepTimer()
                             showSleepDialog = false
                         },
-                    ) { Text("끄기") }
+                    ) { Text(stringResource(R.string.common_off)) }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showSleepDialog = false }) {
-                    Text("닫기")
+                    Text(stringResource(R.string.common_close))
                 }
             },
         )
@@ -306,7 +337,7 @@ private fun PlaybackExtrasRow(playback: PlaybackController) {
     if (showSpeedDialog) {
         AlertDialog(
             onDismissRequest = { showSpeedDialog = false },
-            title = { Text("재생 속도") },
+            title = { Text(stringResource(R.string.player_speed)) },
             text = {
                 Column {
                     listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
@@ -331,7 +362,7 @@ private fun PlaybackExtrasRow(playback: PlaybackController) {
             },
             confirmButton = {
                 TextButton(onClick = { showSpeedDialog = false }) {
-                    Text("닫기")
+                    Text(stringResource(R.string.common_close))
                 }
             },
         )
@@ -340,23 +371,30 @@ private fun PlaybackExtrasRow(playback: PlaybackController) {
     val sleepActive = playback.sleepAtTrackEnd ||
         playback.sleepTimerEndsAtMs > System.currentTimeMillis()
     val sleepLabel = when {
-        playback.sleepAtTrackEnd -> "수면 · 곡 종료"
+        playback.sleepAtTrackEnd ->
+            stringResource(R.string.player_sleep_track_end_label)
         playback.sleepTimerEndsAtMs > System.currentTimeMillis() -> {
             val remainMin = (
                 (playback.sleepTimerEndsAtMs - System.currentTimeMillis() +
                     59_999L) / 60_000L
                 ).coerceAtLeast(1L)
-            "수면 · ${remainMin}분"
+            stringResource(
+                R.string.player_sleep_minutes_label,
+                remainMin.toInt(),
+            )
         }
-        else -> "수면"
+        else -> stringResource(R.string.player_sleep_label)
     }
     val abLabel = when {
         playback.abStartMs != null && playback.abEndMs != null ->
             "A-B ${formatPosition(playback.abStartMs ?: 0L)}-" +
                 formatPosition(playback.abEndMs ?: 0L)
         playback.abStartMs != null ->
-            "A ${formatPosition(playback.abStartMs ?: 0L)} · B 설정"
-        else -> "A-B 반복"
+            stringResource(
+                R.string.player_ab_set_b,
+                formatPosition(playback.abStartMs ?: 0L),
+            )
+        else -> stringResource(R.string.player_ab_repeat)
     }
 
     Row(
@@ -377,7 +415,10 @@ private fun PlaybackExtrasRow(playback: PlaybackController) {
         }
         TextButton(onClick = { showSpeedDialog = true }) {
             Text(
-                text = "속도 " + formatSpeed(playback.playbackSpeed),
+                text = stringResource(
+                    R.string.player_speed_label,
+                    formatSpeed(playback.playbackSpeed),
+                ),
                 color = if (playback.playbackSpeed != 1f) {
                     MaterialTheme.colorScheme.primary
                 } else {
@@ -429,6 +470,10 @@ private fun LyricsPanel(
     val externalStore = remember { ExternalLyricsStore(context) }
     var lyrics by remember(track.id) { mutableStateOf<Lyrics?>(null) }
     var sourceLabel by remember(track.id) { mutableStateOf<String?>(null) }
+    var isExternalSource by remember(track.id) { mutableStateOf(false) }
+    val serverSourceLabel = stringResource(R.string.lyrics_source_server)
+    val externalSourceLabel =
+        stringResource(R.string.lyrics_source_external)
     var loaded by remember(track.id) { mutableStateOf(false) }
     var failed by remember(track.id) { mutableStateOf(false) }
     var reloadKey by remember(track.id) { mutableStateOf(0) }
@@ -449,7 +494,8 @@ private fun LyricsPanel(
         val serverLyrics = (serverResult as? NavidromeResult.Success)?.value
         if (serverLyrics != null && serverLyrics.synced) {
             lyrics = serverLyrics
-            sourceLabel = "서버"
+            sourceLabel = serverSourceLabel
+            isExternalSource = false
             loaded = true
             return@LaunchedEffect
         }
@@ -464,15 +510,18 @@ private fun LyricsPanel(
         when {
             externalLyrics != null && externalLyrics.synced -> {
                 lyrics = externalLyrics
-                sourceLabel = "LRCLIB (외부)"
+                sourceLabel = externalSourceLabel
+                isExternalSource = true
             }
             serverLyrics != null -> {
                 lyrics = serverLyrics
-                sourceLabel = "서버"
+                sourceLabel = serverSourceLabel
+            isExternalSource = false
             }
             externalLyrics != null -> {
                 lyrics = externalLyrics
-                sourceLabel = "LRCLIB (외부)"
+                sourceLabel = externalSourceLabel
+                isExternalSource = true
             }
             serverResult is NavidromeResult.Failure &&
                 externalLyricsChoice != true -> failed = true
@@ -484,19 +533,19 @@ private fun LyricsPanel(
         val current = lyrics
         when {
             !loaded -> Box(modifier = Modifier.weight(1f)) {
-                MessageBox("가사를 불러오는 중입니다.")
+                MessageBox(stringResource(R.string.lyrics_loading))
             }
             offlineMode -> Box(modifier = Modifier.weight(1f)) {
                 MessageBox(
-                    "오프라인 모드에서는 서버·외부 가사를 불러오지 않습니다.",
+                    stringResource(R.string.lyrics_offline),
                 )
             }
             failed -> Box(modifier = Modifier.weight(1f)) {
-                MessageBox("가사를 불러오지 못했습니다.")
+                MessageBox(stringResource(R.string.lyrics_load_failed))
             }
             current == null || current.lines.isEmpty() ->
                 Box(modifier = Modifier.weight(1f)) {
-                    MessageBox("가사가 없습니다.")
+                    MessageBox(stringResource(R.string.lyrics_none))
                 }
             else -> {
                 val listState = rememberLazyListState()
@@ -558,8 +607,7 @@ private fun LyricsPanel(
             // First lyrics visit (spec 9.9): ask before any
             // external request; the choice is remembered.
             Text(
-                text = "외부 가사 검색을 켤까요? 곡 제목·아티스트·앨범·" +
-                    "길이가 LRCLIB에 전달됩니다.",
+text = stringResource(R.string.lyrics_external_ask),
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
@@ -572,10 +620,10 @@ private fun LyricsPanel(
             ) {
                 TextButton(
                     onClick = { onExternalLyricsChoiceChange(true) },
-                ) { Text("켜기") }
+                ) { Text(stringResource(R.string.lyrics_external_enable)) }
                 TextButton(
                     onClick = { onExternalLyricsChoiceChange(false) },
-                ) { Text("끄기") }
+                ) { Text(stringResource(R.string.common_off)) }
             }
         } else if (sourceLabel != null) {
             Row(
@@ -584,17 +632,17 @@ private fun LyricsPanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "가사 출처: " + sourceLabel,
+                    text = stringResource(R.string.lyrics_source_label, sourceLabel),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (sourceLabel?.startsWith("LRCLIB") == true) {
+                if (isExternalSource) {
                     TextButton(
                         onClick = {
                             forceRefresh = true
                             reloadKey++
                         },
-                    ) { Text("다시 검색") }
+                    ) { Text(stringResource(R.string.lyrics_search_again)) }
                     TextButton(
                         onClick = {
                             // Wrong result (spec 9.9): hide external
@@ -602,7 +650,7 @@ private fun LyricsPanel(
                             externalStore.block(track)
                             reloadKey++
                         },
-                    ) { Text("잘못된 가사 숨기기") }
+                    ) { Text(stringResource(R.string.lyrics_hide_wrong)) }
                 }
             }
         }
@@ -628,14 +676,14 @@ fun QueueScreen(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onBack) { Text("← 뒤로") }
+            TextButton(onClick = onBack) { Text(stringResource(R.string.common_back)) }
             Text(
-                text = "대기열",
+                text = stringResource(R.string.queue_title),
                 style = MaterialTheme.typography.titleMedium,
             )
         }
         if (playback.queue.isEmpty()) {
-            MessageBox("대기열이 비어 있습니다.")
+            MessageBox(stringResource(R.string.queue_empty))
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(

@@ -1,5 +1,6 @@
 package kr.ai.cw.music.playback
 
+import kr.ai.cw.music.R
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
@@ -340,7 +341,9 @@ class PlaybackService : MediaLibraryService() {
         browsableItem(
             id = "$PREFIX_ARTIST${artist.id}",
             title = artist.name,
-            subtitle = artist.albumCount?.let { "앨범 $it" },
+            subtitle = artist.albumCount?.let {
+                getString(R.string.common_album_count, it)
+            },
             coverUrl = if (offline()) {
                 null
             } else {
@@ -362,7 +365,9 @@ class PlaybackService : MediaLibraryService() {
     ): MediaItem = browsableItem(
         id = "$PREFIX_PLAYLIST${playlist.id}",
         title = playlist.name,
-        subtitle = playlist.songCount?.let { "${it}곡" },
+        subtitle = playlist.songCount?.let {
+            getString(R.string.common_song_count, it)
+        },
         coverUrl = if (offline()) {
             null
         } else {
@@ -380,18 +385,18 @@ class PlaybackService : MediaLibraryService() {
         if (parentId == ROOT_ID) {
             if (offline()) {
                 return listOf(
-                    browsableItem(CAT_DOWNLOADS, "다운로드"),
+                    browsableItem(CAT_DOWNLOADS, getString(R.string.tab_downloads)),
                 )
             }
             return listOf(
-                browsableItem(CAT_NEWEST, "최근 추가"),
-                browsableItem(CAT_RECENT, "최근 재생"),
-                browsableItem(CAT_FREQUENT, "최다 재생"),
-                browsableItem(CAT_PLAYLISTS, "플레이리스트"),
-                browsableItem(CAT_ARTISTS, "아티스트"),
-                browsableItem(CAT_ALBUMS, "앨범"),
-                browsableItem(CAT_FAVORITES, "즐겨찾기"),
-                browsableItem(CAT_DOWNLOADS, "다운로드"),
+                browsableItem(CAT_NEWEST, getString(R.string.home_section_newest)),
+                browsableItem(CAT_RECENT, getString(R.string.home_section_recent)),
+                browsableItem(CAT_FREQUENT, getString(R.string.home_section_frequent)),
+                browsableItem(CAT_PLAYLISTS, getString(R.string.tab_playlists)),
+                browsableItem(CAT_ARTISTS, getString(R.string.library_artists)),
+                browsableItem(CAT_ALBUMS, getString(R.string.library_albums)),
+                browsableItem(CAT_FAVORITES, getString(R.string.auto_favorites)),
+                browsableItem(CAT_DOWNLOADS, getString(R.string.tab_downloads)),
             )
         }
         if (parentId == CAT_DOWNLOADS) {

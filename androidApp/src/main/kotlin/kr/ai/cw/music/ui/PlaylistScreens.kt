@@ -1,5 +1,10 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.sizeIn
+import kr.ai.cw.music.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,11 +80,11 @@ fun PlaylistsScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "플레이리스트",
+                text = stringResource(R.string.playlists_title),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
-            Button(onClick = { showCreate = true }) { Text("+ 새 플레이리스트") }
+            Button(onClick = { showCreate = true }) { Text(stringResource(R.string.playlists_new)) }
         }
         error?.let { message ->
             Text(
@@ -91,7 +96,7 @@ fun PlaylistsScreen(
         val current = playlists
         when {
             current == null && error == null -> LoadingBox()
-            current.isNullOrEmpty() -> MessageBox("플레이리스트가 없습니다.")
+            current.isNullOrEmpty() -> MessageBox(stringResource(R.string.playlists_empty))
             else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(current, key = { it.id }) { playlist ->
                     PlaylistRow(
@@ -108,9 +113,9 @@ fun PlaylistsScreen(
 
     if (showCreate) {
         NameDialog(
-            title = "새 플레이리스트",
+            title = stringResource(R.string.playlists_new_title),
             initial = "",
-            confirmLabel = "만들기",
+            confirmLabel = stringResource(R.string.playlists_create),
             onDismiss = { showCreate = false },
             onConfirm = { name ->
                 showCreate = false
@@ -128,9 +133,9 @@ fun PlaylistsScreen(
     }
     renameTarget?.let { playlist ->
         NameDialog(
-            title = "이름 변경",
+            title = stringResource(R.string.playlists_rename),
             initial = playlist.name,
-            confirmLabel = "저장",
+            confirmLabel = stringResource(R.string.common_save),
             onDismiss = { renameTarget = null },
             onConfirm = { name ->
                 renameTarget = null
@@ -149,8 +154,8 @@ fun PlaylistsScreen(
     deleteTarget?.let { playlist ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("플레이리스트 삭제") },
-            text = { Text("'${playlist.name}'을(를) 삭제할까요? 곡 파일은 지워지지 않습니다.") },
+            title = { Text(stringResource(R.string.playlists_delete_title)) },
+            text = { Text(stringResource(R.string.playlists_delete_confirm, playlist.name)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -165,10 +170,10 @@ fun PlaylistsScreen(
                             }
                         }
                     },
-                ) { Text("삭제") }
+                ) { Text(stringResource(R.string.common_delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("취소") }
+                TextButton(onClick = { deleteTarget = null }) { Text(stringResource(R.string.common_cancel)) }
             },
         )
     }
@@ -205,9 +210,9 @@ private fun PlaylistRow(
             )
             val subtitle = listOfNotNull(
                 playlist.owner,
-                playlist.songCount?.let { "${it}곡" },
+                playlist.songCount?.let { stringResource(R.string.common_song_count, it) },
                 playlist.durationSeconds?.let { formatDuration(it) },
-                if (playlist.public) "공개" else "개인",
+                if (playlist.public) stringResource(R.string.playlists_public) else stringResource(R.string.playlists_private),
             ).joinToString(" · ")
             Text(
                 text = subtitle,
@@ -218,24 +223,27 @@ private fun PlaylistRow(
         }
         var expanded by remember { mutableStateOf(false) }
         Box {
+            val menuLabel = stringResource(R.string.a11y_playlist_menu)
             Text(
                 text = "⋮",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .clickable { expanded = true }
+                    .semantics { contentDescription = menuLabel }
                     .padding(8.dp),
             )
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 DropdownMenuItem(
-                    text = { Text("이름 변경") },
+                    text = { Text(stringResource(R.string.playlists_rename)) },
                     onClick = {
                         expanded = false
                         onRename()
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("삭제") },
+                    text = { Text(stringResource(R.string.common_delete)) },
                     onClick = {
                         expanded = false
                         onDelete()
@@ -285,7 +293,7 @@ fun PlaylistDetailScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp)) {
-            Text("← 뒤로")
+            Text(stringResource(R.string.common_back))
         }
         error?.let { message ->
             Text(
@@ -297,13 +305,13 @@ fun PlaylistDetailScreen(
         val current = detail
         when {
             current == null && error == null -> LoadingBox()
-            current == null -> MessageBox("플레이리스트를 불러오지 못했습니다.")
+            current == null -> MessageBox(stringResource(R.string.playlists_load_failed))
             else -> {
                 SectionTitle(current.playlist.name)
                 val subtitle = listOfNotNull(
                     current.playlist.owner,
-                    "${current.tracks.size}곡",
-                    if (current.playlist.public) "공개" else "개인",
+                    stringResource(R.string.common_song_count, current.tracks.size),
+                    if (current.playlist.public) stringResource(R.string.playlists_public) else stringResource(R.string.playlists_private),
                 ).joinToString(" · ")
                 Text(
                     text = subtitle,
@@ -314,14 +322,14 @@ fun PlaylistDetailScreen(
                     Button(
                         onClick = { onPlayTracks(current.tracks, 0) },
                         enabled = current.tracks.isNotEmpty(),
-                    ) { Text("전체 재생") }
+                    ) { Text(stringResource(R.string.common_play_all)) }
                     TextButton(
                         onClick = { onDownloadAll(current.tracks) },
                         enabled = current.tracks.isNotEmpty(),
-                    ) { Text("전체 다운로드") }
+                    ) { Text(stringResource(R.string.playlists_download_all)) }
                 }
                 if (current.tracks.isEmpty()) {
-                    MessageBox("곡이 없습니다.")
+                    MessageBox(stringResource(R.string.common_no_tracks))
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         itemsIndexed(
@@ -375,6 +383,7 @@ fun AddToPlaylistDialog(
     var duplicateTarget by remember { mutableStateOf<Playlist?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(session) {
         when (val result = session.client.getPlaylists(session.server, session.credentials)) {
@@ -400,9 +409,14 @@ fun AddToPlaylistDialog(
                         ?.value?.tracks?.any { it.id == track.id } == true
                     onDone(
                         if (stored) {
-                            "'${playlist.name}'에 추가했습니다."
+                            context.getString(
+                                R.string.playlists_added,
+                                playlist.name,
+                            )
                         } else {
-                            "추가 결과를 서버에서 확인하지 못했습니다."
+                            context.getString(
+                                R.string.playlists_add_unconfirmed,
+                            )
                         },
                     )
                 }
@@ -430,7 +444,7 @@ fun AddToPlaylistDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("플레이리스트에 추가") },
+        title = { Text(stringResource(R.string.menu_add_to_playlist)) },
         text = {
             Column {
                 error?.let { message ->
@@ -442,8 +456,8 @@ fun AddToPlaylistDialog(
                 }
                 val current = playlists
                 when {
-                    current == null && error == null -> Text("불러오는 중…")
-                    current.isNullOrEmpty() -> Text("플레이리스트가 없습니다.")
+                    current == null && error == null -> Text(stringResource(R.string.common_loading))
+                    current.isNullOrEmpty() -> Text(stringResource(R.string.playlists_empty))
                     // Plain Column: LazyColumn inside a dialog can get
                     // unbounded height constraints.
                     else -> Column {
@@ -469,7 +483,7 @@ fun AddToPlaylistDialog(
                                     )
                                     playlist.songCount?.let { count ->
                                         Text(
-                                            text = "${count}곡",
+                                            text = stringResource(R.string.common_song_count, count),
                                             style = MaterialTheme.typography.bodySmall,
                                         )
                                     }
@@ -479,22 +493,22 @@ fun AddToPlaylistDialog(
                     }
                 }
                 TextButton(onClick = { showCreate = true }) {
-                    Text("+ 새 플레이리스트 만들기")
+                    Text(stringResource(R.string.playlists_new_create))
                 }
             }
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("취소") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
         },
     )
 
     duplicateTarget?.let { playlist ->
         AlertDialog(
             onDismissRequest = { duplicateTarget = null },
-            title = { Text("이미 들어 있는 곡") },
+            title = { Text(stringResource(R.string.playlists_duplicate_title)) },
             text = {
-                Text("'${track.title}'은(는) '${playlist.name}'에 이미 있습니다. 그래도 추가할까요?")
+                Text(stringResource(R.string.playlists_duplicate_confirm, track.title, playlist.name))
             },
             confirmButton = {
                 TextButton(
@@ -502,19 +516,19 @@ fun AddToPlaylistDialog(
                         duplicateTarget = null
                         addTo(playlist)
                     },
-                ) { Text("추가") }
+                ) { Text(stringResource(R.string.playlists_add)) }
             },
             dismissButton = {
-                TextButton(onClick = { duplicateTarget = null }) { Text("취소") }
+                TextButton(onClick = { duplicateTarget = null }) { Text(stringResource(R.string.common_cancel)) }
             },
         )
     }
 
     if (showCreate) {
         NameDialog(
-            title = "새 플레이리스트",
+            title = stringResource(R.string.playlists_new_title),
             initial = "",
-            confirmLabel = "만들기",
+            confirmLabel = stringResource(R.string.playlists_create),
             onDismiss = { showCreate = false },
             onConfirm = { name ->
                 showCreate = false
@@ -525,7 +539,12 @@ fun AddToPlaylistDialog(
                     )
                     when (result) {
                         is NavidromeResult.Success ->
-                            onDone("'${result.value.playlist.name}'을(를) 만들고 곡을 추가했습니다.")
+                            onDone(
+                                context.getString(
+                                    R.string.playlists_created_and_added,
+                                    result.value.playlist.name,
+                                ),
+                            )
                         is NavidromeResult.Failure -> error = result.message
                     }
                 }
@@ -550,7 +569,7 @@ fun NameDialog(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("이름") },
+                label = { Text(stringResource(R.string.playlists_name_label)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -562,7 +581,7 @@ fun NameDialog(
             ) { Text(confirmLabel) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("취소") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
         },
     )
 }

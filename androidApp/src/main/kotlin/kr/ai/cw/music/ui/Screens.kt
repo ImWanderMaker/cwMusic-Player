@@ -1,5 +1,7 @@
 package kr.ai.cw.music.ui
 
+import kr.ai.cw.music.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,6 +72,7 @@ fun HomeScreen(
     onAlbumClick: (Album) -> Unit,
 ) {
     val visibleSections = sections.filter { it.visible }.map { it.section }
+    val homeLoadFailed = stringResource(R.string.home_load_failed)
     var state by remember(session, visibleSections) {
         mutableStateOf<LoadState<Map<HomeSection, List<Album>>>>(LoadState.Loading)
     }
@@ -113,7 +116,7 @@ fun HomeScreen(
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            LoadState.Failed("홈을 불러오지 못했습니다.")
+            LoadState.Failed(homeLoadFailed)
         }
     }
 
@@ -123,15 +126,15 @@ fun HomeScreen(
         is LoadState.Ready -> {
             val data = current.value
             if (visibleSections.isEmpty()) {
-                MessageBox("표시할 홈 섹션이 없습니다. 설정의 홈 화면에서 켜 주세요.")
+                MessageBox(stringResource(R.string.home_no_sections))
             } else if (data.values.all { it.isEmpty() }) {
-                MessageBox("표시할 앨범이 없습니다.")
+                MessageBox(stringResource(R.string.home_no_albums))
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     visibleSections.forEach { section ->
                         homeSection(
                             session,
-                            section.title,
+                            stringResource(section.titleRes),
                             data[section].orEmpty(),
                             onAlbumClick,
                         )
@@ -197,11 +200,11 @@ fun LibraryScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             if (showArtists) {
-                Button(onClick = { showArtists = true }) { Text("아티스트") }
-                TextButton(onClick = { showArtists = false }) { Text("앨범") }
+                Button(onClick = { showArtists = true }) { Text(stringResource(R.string.library_artists)) }
+                TextButton(onClick = { showArtists = false }) { Text(stringResource(R.string.library_albums)) }
             } else {
-                TextButton(onClick = { showArtists = true }) { Text("아티스트") }
-                Button(onClick = { showArtists = false }) { Text("앨범") }
+                TextButton(onClick = { showArtists = true }) { Text(stringResource(R.string.library_artists)) }
+                Button(onClick = { showArtists = false }) { Text(stringResource(R.string.library_albums)) }
             }
         }
         if (showArtists) {
@@ -210,7 +213,7 @@ fun LibraryScreen(
                 is LoadState.Failed -> MessageBox(current.message)
                 is LoadState.Ready -> {
                     if (current.value.isEmpty()) {
-                        MessageBox("아티스트가 없습니다.")
+                        MessageBox(stringResource(R.string.library_no_artists))
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(current.value, key = { it.id }) { artist ->
@@ -226,7 +229,7 @@ fun LibraryScreen(
                 is LoadState.Failed -> MessageBox(current.message)
                 is LoadState.Ready -> {
                     if (current.value.isEmpty()) {
-                        MessageBox("앨범이 없습니다.")
+                        MessageBox(stringResource(R.string.library_no_albums))
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(current.value, key = { it.id }) { album ->
@@ -278,15 +281,15 @@ fun SearchScreen(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            label = { Text("검색") },
-            placeholder = { Text("곡, 아티스트, 앨범") },
+            label = { Text(stringResource(R.string.search_label)) },
+            placeholder = { Text(stringResource(R.string.search_placeholder)) },
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
         )
         when (val current = state) {
-            null -> MessageBox("검색어를 입력해 주세요.")
+            null -> MessageBox(stringResource(R.string.search_empty_query))
             is LoadState.Loading -> LoadingBox()
             is LoadState.Failed -> MessageBox(current.message)
             is LoadState.Ready -> {
@@ -294,23 +297,23 @@ fun SearchScreen(
                 if (results.artists.isEmpty() && results.albums.isEmpty() &&
                     results.tracks.isEmpty()
                 ) {
-                    MessageBox("검색 결과가 없습니다.")
+                    MessageBox(stringResource(R.string.search_no_results))
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         if (results.artists.isNotEmpty()) {
-                            item(key = "search-artists") { SectionTitle("아티스트") }
+                            item(key = "search-artists") { SectionTitle(stringResource(R.string.library_artists)) }
                             items(results.artists, key = { "artist-${it.id}" }) { artist ->
                                 ArtistRow(artist = artist, coverUrl = session.coverUrl(artist.coverArtId), onClick = { onArtistClick(artist) })
                             }
                         }
                         if (results.albums.isNotEmpty()) {
-                            item(key = "search-albums") { SectionTitle("앨범") }
+                            item(key = "search-albums") { SectionTitle(stringResource(R.string.library_albums)) }
                             items(results.albums, key = { "album-${it.id}" }) { album ->
                                 AlbumRow(album = album, coverUrl = session.coverUrl(album.coverArtId), onClick = { onAlbumClick(album) })
                             }
                         }
                         if (results.tracks.isNotEmpty()) {
-                            item(key = "search-tracks") { SectionTitle("곡") }
+                            item(key = "search-tracks") { SectionTitle(stringResource(R.string.search_tracks)) }
                             itemsIndexed(results.tracks, key = { _, track -> "track-${track.id}" }) { index, track ->
                                 TrackRow(
                                     track = track,
@@ -356,7 +359,7 @@ fun AlbumDetailScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp)) {
-            Text("← 뒤로")
+            Text(stringResource(R.string.common_back))
         }
         when (val current = state) {
             is LoadState.Loading -> LoadingBox()
@@ -376,14 +379,14 @@ fun AlbumDetailScreen(
                     Button(
                         onClick = { onPlayTracks(detail.tracks, 0) },
                         enabled = detail.tracks.isNotEmpty(),
-                    ) { Text("전체 재생") }
+                    ) { Text(stringResource(R.string.common_play_all)) }
                     TextButton(
                         onClick = { onDownloadAll(detail.tracks) },
                         enabled = detail.tracks.isNotEmpty(),
-                    ) { Text("앨범 다운로드") }
+                    ) { Text(stringResource(R.string.album_download)) }
                 }
                 if (detail.tracks.isEmpty()) {
-                    MessageBox("곡이 없습니다.")
+                    MessageBox(stringResource(R.string.common_no_tracks))
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         itemsIndexed(detail.tracks, key = { _, track -> track.id }) { index, track ->
@@ -444,7 +447,7 @@ fun ArtistDetailScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp)) {
-            Text("← 뒤로")
+            Text(stringResource(R.string.common_back))
         }
         when (val current = state) {
             is LoadState.Loading -> LoadingBox()
@@ -452,7 +455,7 @@ fun ArtistDetailScreen(
             is LoadState.Ready -> {
                 SectionTitle(current.value.artist.name)
                 if (current.value.albums.isEmpty()) {
-                    MessageBox("앨범이 없습니다.")
+                    MessageBox(stringResource(R.string.library_no_albums))
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         items(current.value.albums, key = { it.id }) { album ->

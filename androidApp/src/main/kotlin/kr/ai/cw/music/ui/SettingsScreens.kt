@@ -1,5 +1,9 @@
 package kr.ai.cw.music.ui
 
+import kr.ai.cw.music.R
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.res.stringResource
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -330,12 +334,18 @@ private fun HomeSettings(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = entry.section.title,
+                    text = stringResource(entry.section.titleRes),
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f),
                 )
+                val moveUpLabel = stringResource(R.string.a11y_move_up)
+                val moveDownLabel =
+                    stringResource(R.string.a11y_move_down)
                 TextButton(
                     enabled = index > 0,
+                    modifier = Modifier.semantics {
+                        contentDescription = moveUpLabel
+                    },
                     onClick = {
                         val updated = homeSections.toMutableList()
                         updated.removeAt(index)
@@ -345,6 +355,9 @@ private fun HomeSettings(
                 ) { Text("↑") }
                 TextButton(
                     enabled = index < homeSections.lastIndex,
+                    modifier = Modifier.semantics {
+                        contentDescription = moveDownLabel
+                    },
                     onClick = {
                         val updated = homeSections.toMutableList()
                         updated.removeAt(index)

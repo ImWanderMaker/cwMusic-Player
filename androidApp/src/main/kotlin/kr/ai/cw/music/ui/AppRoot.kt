@@ -1,5 +1,9 @@
 package kr.ai.cw.music.ui
 
+import kr.ai.cw.music.R
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -36,6 +40,8 @@ import kotlinx.coroutines.delay
 import kr.ai.cw.music.data.AccountStore
 import kr.ai.cw.music.data.AccentPreset
 import kr.ai.cw.music.data.PendingScrobble
+import kr.ai.cw.music.data.PlaybackStateStore
+import kr.ai.cw.music.data.SavedPlaybackState
 import kr.ai.cw.music.data.ThemeMode
 import kr.ai.cw.music.data.DownloadManager
 import kr.ai.cw.music.data.SavedAccount
@@ -54,12 +60,12 @@ import kr.ai.cw.music.shared.navidrome.NavidromeResult
 import kr.ai.cw.music.shared.navidrome.createNavidromeClient
 
 /** Bottom tabs in fixed spec order (UI-02). */
-private enum class Tab(val label: String) {
-    HOME("홈"),
-    SEARCH("검색"),
-    LIBRARY("보관함"),
-    PLAYLISTS("플레이리스트"),
-    DOWNLOADS("다운로드"),
+private enum class Tab(@androidx.annotation.StringRes val labelRes: Int) {
+    HOME(R.string.tab_home),
+    SEARCH(R.string.tab_search),
+    LIBRARY(R.string.tab_library),
+    PLAYLISTS(R.string.tab_playlists),
+    DOWNLOADS(R.string.tab_downloads),
 }
 
 private sealed interface Detail {
@@ -113,6 +119,7 @@ private fun AppContent(
 ) {
     val context = LocalContext.current
     val accountStore = remember { AccountStore(context) }
+    val playbackStateStore = remember { PlaybackStateStore(context) }
     val downloadManager = remember { DownloadManager(context) }
     val client = remember { createNavidromeClient() }
     val playback = remember { PlaybackController(context) }
@@ -159,6 +166,15 @@ private fun AppContent(
         mutableStateOf(settingsStore.detailedLogEnabled)
     }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    // Account whose saved playback state has been restored (or
+    // found unnecessary because the service already has a queue).
+    // Saving is disabled until then so an empty start-up queue can
+    // never overwrite the saved state (spec 3.2, phase 9).
+    var restoredForAccount by remember { mutableStateOf<String?>(null) }
+    // True when offline restore dropped non-downloaded tracks:
+    // the filtered queue must not overwrite the full saved queue
+    // until the user actually plays from it.
+    var restoredFilteredOffline by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var playlistRefresh by remember { mutableStateOf(0) }
 
@@ -176,9 +192,18 @@ private fun AppContent(
     }
 
     fun enterAccount(saved: SavedAccount) {
-        // Switching accounts stops local playback and shows only the
-        // new active account's library (spec section 2).
+        // Switching accounts saves the old account's playback
+        // state first, then stops local playback and shows only
+        // the new active account's library (spec sections 2, 3.2).
+        val previous = account
+        if (previous != null && previous.id != saved.id &&
+            playback.queue.isNotEmpty()
+        ) {
+            savePlaybackState(playbackStateStore, previous.id, playback)
+        }
         playback.stop()
+        restoredForAccount = null
+        restoredFilteredOffline = false
         account = saved
         accounts = accountStore.loadAll()
         tab = Tab.HOME
@@ -238,7 +263,9 @@ private fun AppContent(
                 downloadManager.isDownloaded(session.server, it.id)
             }
             if (downloaded.isEmpty()) {
-                statusMessage = "오프라인 모드에서는 다운로드한 곡만 재생할 수 있습니다."
+                statusMessage = context.getString(
+                    R.string.status_offline_play_only,
+                )
                 return
             }
             val startTrack = tracks.getOrNull(startIndex)
@@ -252,20 +279,23 @@ private fun AppContent(
 
     fun downloadTracks(tracks: List<Track>) {
         if (offlineMode) {
-            statusMessage = "오프라인 모드에서는 다운로드할 수 없습니다."
+            statusMessage = context.getString(R.string.status_offline_no_download)
             return
         }
         val pending = tracks.filterNot {
             downloadManager.isDownloaded(session.server, it.id)
         }
         if (pending.isEmpty()) {
-            statusMessage = "이미 다운로드한 곡입니다."
+            statusMessage = context.getString(R.string.status_already_downloaded)
             return
         }
         downloadManager.enqueue(session.server, pending) { track ->
             client.downloadUrl(session.server, session.credentials, track.id)
         }
-        statusMessage = "${pending.size}곡 다운로드를 시작했습니다."
+        statusMessage = context.getString(
+            R.string.status_download_started,
+            pending.size,
+        )
     }
 
     fun trackMenu(
@@ -277,8 +307,9 @@ private fun AppContent(
             onPlayNow = {
                 ensureNotificationPermission()
                 if (offlineMode && !downloaded) {
-                    statusMessage =
-                        "오프라인 모드에서는 다운로드한 곡만 재생할 수 있습니다."
+                    statusMessage = context.getString(
+                        R.string.status_offline_play_only,
+                    )
                 } else {
                     playback.playNow(track, ::streamUrl, ::coverUrl)
                 }
@@ -286,8 +317,9 @@ private fun AppContent(
             onPlayNext = {
                 ensureNotificationPermission()
                 if (offlineMode && !downloaded) {
-                    statusMessage =
-                        "오프라인 모드에서는 다운로드한 곡만 재생할 수 있습니다."
+                    statusMessage = context.getString(
+                        R.string.status_offline_play_only,
+                    )
                 } else {
                     playback.playNext(track, ::streamUrl, ::coverUrl)
                 }
@@ -295,8 +327,9 @@ private fun AppContent(
             onPlayLast = {
                 ensureNotificationPermission()
                 if (offlineMode && !downloaded) {
-                    statusMessage =
-                        "오프라인 모드에서는 다운로드한 곡만 재생할 수 있습니다."
+                    statusMessage = context.getString(
+                        R.string.status_offline_play_only,
+                    )
                 } else {
                     playback.playLast(track, ::streamUrl, ::coverUrl)
                 }
@@ -311,7 +344,7 @@ private fun AppContent(
             onToggleDownload = {
                 if (downloaded) {
                     downloadManager.delete(session.server, track.id)
-                    statusMessage = "다운로드를 삭제했습니다."
+                    statusMessage = context.getString(R.string.status_download_deleted)
                 } else {
                     downloadTracks(listOf(track))
                 }
@@ -321,6 +354,85 @@ private fun AppContent(
     }
 
 
+    // Playback-state restore (spec 3.2, phase 9): once the
+    // controller is connected, an empty live queue means the
+    // service has nothing (relaunch/reboot/crash), so restore the
+    // saved queue paused. A non-empty live queue is ongoing
+    // background playback and is never overwritten. Offline, only
+    // downloaded tracks are restored (spec 4.3); if none are
+    // downloaded the saved state is kept for when back online.
+    LaunchedEffect(currentAccount.id, playback.isConnected, offlineMode) {
+        if (!playback.isConnected) return@LaunchedEffect
+        if (restoredForAccount == currentAccount.id) return@LaunchedEffect
+        if (playback.queue.isNotEmpty()) {
+            restoredForAccount = currentAccount.id
+            return@LaunchedEffect
+        }
+        val saved = playbackStateStore.load(currentAccount.id)
+        if (saved == null) {
+            restoredForAccount = currentAccount.id
+            return@LaunchedEffect
+        }
+        val queue = if (offlineMode) {
+            saved.queue.filter {
+                downloadManager.isDownloaded(session.server, it.id)
+            }
+        } else {
+            saved.queue
+        }
+        if (queue.isEmpty()) return@LaunchedEffect
+        val savedCurrentId = saved.queue.getOrNull(saved.currentIndex)?.id
+        val index = queue.indexOfFirst { it.id == savedCurrentId }
+            .takeIf { it >= 0 } ?: 0
+        restoredFilteredOffline = queue.size != saved.queue.size
+        playback.restoreQueue(
+            tracks = queue,
+            startIndex = index,
+            positionMs = if (queue[index].id == savedCurrentId) {
+                saved.positionMs
+            } else {
+                0L
+            },
+            shuffle = saved.shuffleEnabled,
+            repeat = saved.repeatMode,
+            speed = saved.playbackSpeed,
+            streamUrl = ::streamUrl,
+            coverUrl = ::coverUrl,
+        )
+        restoredForAccount = currentAccount.id
+    }
+
+    // Persist playback state on queue/index/mode changes, on
+    // pause, and every 5 seconds while a queue exists, so a crash
+    // or reboot loses at most a few seconds of position.
+    LaunchedEffect(
+        currentAccount.id,
+        restoredForAccount,
+        playback.queue,
+        playback.currentIndex,
+        playback.shuffleEnabled,
+        playback.repeatMode,
+        playback.playbackSpeed,
+        playback.isPlaying,
+        offlineMode,
+    ) {
+        if (restoredForAccount != currentAccount.id) return@LaunchedEffect
+        while (true) {
+            if (playback.queue.isNotEmpty() &&
+                !playback.isRestoredPaused &&
+                !(offlineMode && restoredFilteredOffline &&
+                    !playback.isPlaying)
+            ) {
+                savePlaybackState(
+                    playbackStateStore,
+                    currentAccount.id,
+                    playback,
+                )
+            }
+            delay(5_000L)
+        }
+    }
+
     // Playback reporting (spec section 7): now-playing on track
     // start, counted play at min(50%, 4 min). This device is the
     // output device (Connect remote mode does not exist yet), so
@@ -329,6 +441,11 @@ private fun AppContent(
     val playingTrack = playback.currentTrack
     LaunchedEffect(playingTrack?.id, currentAccount.id, offlineMode) {
         val track = playingTrack ?: return@LaunchedEffect
+        // A queue restored paused (spec 3.2) must not report
+        // now-playing or a counted play until the user plays it.
+        while (!playback.isPlaying) {
+            delay(500L)
+        }
         if (!offlineMode) {
             val pending = settingsStore.pendingScrobbles()
                 .filter { it.accountId == currentAccount.id }
@@ -493,6 +610,7 @@ private fun AppContent(
             },
             onDeleteAccount = { target ->
                 val wasActive = target.id == currentAccount.id
+                playbackStateStore.clear(target.id)
                 val next = accountStore.delete(target.id)
                 accounts = accountStore.loadAll()
                 if (wasActive) {
@@ -645,7 +763,7 @@ private fun AppContent(
                         settingsStore.developerMode = false
                     }
                 }
-                statusMessage = "설정을 기본값으로 초기화했습니다."
+                statusMessage = context.getString(R.string.status_settings_reset)
             },
             onBack = { showSettings = false },
         )
@@ -686,10 +804,13 @@ private fun AppContent(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val accountHint = stringResource(R.string.top_account_hint)
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { showAccountPanel = true },
+                        .clickable(onClickLabel = accountHint) {
+                            showAccountPanel = true
+                        },
                 ) {
                     Text(
                         text = session.server.name,
@@ -706,7 +827,7 @@ private fun AppContent(
                 }
                 if (offlineMode) {
                     Text(
-                        text = "오프라인",
+                        text = stringResource(R.string.top_offline),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(end = 8.dp),
@@ -714,7 +835,7 @@ private fun AppContent(
                 }
                 // Settings entry (spec 9.1); logout lives there now.
                 TextButton(onClick = { showSettings = true }) {
-                    Text("⚙ 설정")
+                    Text(stringResource(R.string.top_settings))
                 }
             }
         },
@@ -733,7 +854,7 @@ private fun AppContent(
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(onClick = { statusMessage = null }) {
-                            Text("닫기")
+                            Text(stringResource(R.string.common_close))
                         }
                     }
                 }
@@ -753,8 +874,8 @@ private fun AppContent(
                             },
                             // TODO(phase 5): proper icons; text labels
                             // keep us free of a new icon dependency.
-                            icon = { Text(item.label) },
-                            label = { Text(item.label) },
+                            icon = { Text(stringResource(item.labelRes)) },
+                            label = { Text(stringResource(item.labelRes)) },
                         )
                     }
                 }
@@ -807,7 +928,7 @@ private fun AppContent(
                     offlineMode && tab != Tab.DOWNLOADS -> OfflineLibraryScreen(
                         session = session,
                         downloads = downloadManager,
-                        title = tab.label,
+                        title = stringResource(tab.labelRes),
                         searchable = tab == Tab.SEARCH,
                         currentTrackId = playback.currentTrack?.id,
                         onPlayTracks = ::playTracks,
@@ -886,10 +1007,11 @@ private fun MiniPlayer(
         }
     }
 
+    val openPlayerLabel = stringResource(R.string.a11y_open_player)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpenPlayer)
+            .clickable(onClickLabel = openPlayerLabel, onClick = onOpenPlayer)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -917,11 +1039,35 @@ private fun MiniPlayer(
                     )
                 }
             }
-            TextButton(onClick = { playback.previous() }) { Text("⏮") }
-            TextButton(onClick = { playback.togglePlayPause() }) {
+            val previousLabel = stringResource(R.string.a11y_previous)
+            val playPauseLabel = stringResource(
+                if (playback.isPlaying) {
+                    R.string.a11y_pause
+                } else {
+                    R.string.a11y_play
+                },
+            )
+            val nextLabel = stringResource(R.string.a11y_next)
+            TextButton(
+                onClick = { playback.previous() },
+                modifier = Modifier.semantics {
+                    contentDescription = previousLabel
+                },
+            ) { Text("⏮") }
+            TextButton(
+                onClick = { playback.togglePlayPause() },
+                modifier = Modifier.semantics {
+                    contentDescription = playPauseLabel
+                },
+            ) {
                 Text(if (playback.isPlaying) "❚❚" else "▶")
             }
-            TextButton(onClick = { playback.next() }) { Text("⏭") }
+            TextButton(
+                onClick = { playback.next() },
+                modifier = Modifier.semantics {
+                    contentDescription = nextLabel
+                },
+            ) { Text("⏭") }
         }
         val fraction = if (playback.durationMs > 0L) {
             (playback.positionMs.toFloat() / playback.durationMs.toFloat())
@@ -973,4 +1119,25 @@ private fun buildDiagnostics(
         "다운로드 등록: " + downloadCount + "곡",
         "상세 기록: " + if (detailedLogEnabled) "켜짐" else "꺼짐",
     ).joinToString("\n")
+}
+
+/** Snapshots the controller state into [PlaybackStateStore]. */
+private fun savePlaybackState(
+    store: PlaybackStateStore,
+    accountId: String,
+    playback: PlaybackController,
+) {
+    if (playback.queue.isEmpty()) return
+    playback.refreshPosition()
+    store.save(
+        SavedPlaybackState(
+            accountId = accountId,
+            queue = playback.queue,
+            currentIndex = playback.currentIndex,
+            positionMs = playback.positionMs,
+            shuffleEnabled = playback.shuffleEnabled,
+            repeatMode = playback.repeatMode,
+            playbackSpeed = playback.playbackSpeed,
+        ),
+    )
 }

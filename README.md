@@ -5,7 +5,7 @@ Jetpack Compose UI + Media3 재생 엔진을 기반으로 하며, iOS 확장은 
 
 기기 연동 서버인 cwMusic Connect는 별도 저장소이며, Player 완성 후 개발합니다.
 
-## 현재 상태: 8단계 (홈 구성·수면/속도/A-B·외부 가사·설정 보완)
+## 현재 상태: 9단계 (재생 상태 복원·다국어·릴리스 준비·접근성)
 
 - Kotlin Multiplatform `shared` 모듈: 도메인 모델, Navidrome Subsonic API
   클라이언트 (`ping`, 앨범 목록, 아티스트/앨범 상세, `search3`,
@@ -39,13 +39,23 @@ Jetpack Compose UI + Media3 재생 엔진을 기반으로 하며, iOS 확장은 
   A-B 구간 반복, 외부 가사 opt-in(LRCLIB, 곡 제목·아티스트·앨범·
   길이만 전송, 우선순위 규칙, 30일 캐시, 잘못된 가사 숨기기),
   설정 분류별 기본값 초기화, 숨겨진 개발자 모드(버전 7회 탭,
-  비밀 제외 진단 정보)
+  비밀 제외 진단 정보),
+  재생 상태 복원(계정별 마지막 대기열·곡·위치·셔플·반복·속도를
+  저장해 재실행·재부팅·비정상 종료 후 일시정지 상태로 복원,
+  계정 전환 시 이전 계정 상태 저장 후 새 계정 상태 복원,
+  오프라인에서는 다운로드한 곡만 복원),
+  한국어(기본)·영어 문자열 리소스 분리(시스템 언어 적용,
+  핵심 화면 기준), 릴리스 빌드 축소(minify·리소스 축소)와
+  환경변수/로컬 파일 기반 서명 설정(없으면 unsigned),
+  주요 버튼 접근성 설명·48dp 터치 영역
 - 앱 ID `kr.ai.cw.music`, Android 10(API 29) 이상
 - GitHub Actions에서 단위 테스트 + 디버그 APK 빌드
 
 아직 없는 것: 라이브러리 로컬 동기화, SD/사용자 지정 저장 위치와
 기존 다운로드 이동, 내장 가사 추출, 출력 기기별 EQ 자동 적용,
-위젯 다른 크기·테마, TV QR 로그인·화면 보호, 기기 연동.
+위젯 다른 크기·테마, TV QR 로그인·화면 보호, 기기 연동,
+설정·TV 화면 전체 영어 번역, 앱 내 언어 선택(현재 시스템 언어),
+실차 Android Auto 검증, 서명된 릴리스 실빌드 검증.
 단계별 계획은 명세 문서를 따릅니다.
 
 ## 빌드
@@ -61,6 +71,63 @@ gradle :androidApp:assembleDebug
 디버그 APK는 `androidApp/build/outputs/apk/debug/`에 생성됩니다.
 GitHub에 push하거나 PR을 열면 Actions가 같은 명령을 실행하고
 APK를 아티팩트로 올립니다.
+
+## 릴리스 절차
+
+버전은 `androidApp/build.gradle.kts`의 `versionCode`/`versionName`
+(현재 1 / 0.1.0)에서 올립니다. 릴리스 빌드는 코드·리소스 축소가
+켜져 있습니다.
+
+서명 키는 저장소에 넣지 않습니다. 둘 중 하나로 전달합니다.
+
+1. 로컬: 저장소 루트에 `keystore.properties`(gitignore 처리됨)
+
+   ```properties
+   storeFile=/절대/경로/release.jks
+   storePassword=...
+   keyAlias=...
+   keyPassword=...
+   ```
+
+2. CI: 환경변수 `CWMUSIC_KEYSTORE_PATH`,
+   `CWMUSIC_KEYSTORE_PASSWORD`, `CWMUSIC_KEY_ALIAS`,
+   `CWMUSIC_KEY_PASSWORD` (GitHub Secrets에서 주입)
+
+서명 정보가 없으면 릴리스 산출물은 디버그 키로 서명되지 않고
+unsigned로 생성됩니다(`app-release-unsigned.apk`). 배포 전에
+서명된 빌드로 로그인·재생·다운로드 스모크 테스트를 하고,
+`androidApp/build/outputs/mapping/release/mapping.txt`를 해당
+버전과 함께 보관합니다(난독화 해제용).
+
+```bash
+gradle :androidApp:assembleRelease   # 직접 설치용 APK
+gradle :androidApp:bundleRelease     # Google Play용 AAB
+```
+
+산출물: `androidApp/build/outputs/apk/release/`,
+`androidApp/build/outputs/bundle/release/`. 배포 채널별로는
+명세 9.14대로 개발자 승인 후에만 올리고, 릴리스별 대응 소스와
+SHA-256 체크섬을 함께 준비합니다.
+
+CI에 릴리스 빌드를 추가하려면 워크플로에 아래 단계를 넣습니다
+(서명 Secrets를 먼저 등록한 경우에만 서명 산출물이 됩니다).
+
+```yaml
+      - name: Assemble release APK (unsigned without secrets)
+        run: gradle :androidApp:assembleRelease --stacktrace
+        env:
+          CWMUSIC_KEYSTORE_PATH: ${{ secrets.CWMUSIC_KEYSTORE_PATH }}
+          CWMUSIC_KEYSTORE_PASSWORD: ${{ secrets.CWMUSIC_KEYSTORE_PASSWORD }}
+          CWMUSIC_KEY_ALIAS: ${{ secrets.CWMUSIC_KEY_ALIAS }}
+          CWMUSIC_KEY_PASSWORD: ${{ secrets.CWMUSIC_KEY_PASSWORD }}
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: cwMusic-Player-release-apk
+          path: androidApp/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+```
 
 ## 구성
 

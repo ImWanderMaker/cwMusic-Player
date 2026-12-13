@@ -1,5 +1,7 @@
 package kr.ai.cw.music.data
 
+import androidx.annotation.StringRes
+import kr.ai.cw.music.R
 import kr.ai.cw.music.shared.model.AlbumListType
 
 /**
@@ -8,14 +10,16 @@ import kr.ai.cw.music.shared.model.AlbumListType
  * The order here is the default order.
  */
 enum class HomeSection(
+    /** Korean title; UI should prefer [titleRes] (spec section 1). */
     val title: String,
+    @StringRes val titleRes: Int,
     val albumListType: AlbumListType,
 ) {
-    NEWEST("최근 추가", AlbumListType.NEWEST),
-    RECENT("최근 재생", AlbumListType.RECENT),
-    FREQUENT("최다 재생", AlbumListType.FREQUENT),
-    RANDOM("랜덤 추천", AlbumListType.RANDOM),
-    STARRED("즐겨찾기 앨범", AlbumListType.STARRED),
+    NEWEST("최근 추가", R.string.home_section_newest, AlbumListType.NEWEST),
+    RECENT("최근 재생", R.string.home_section_recent, AlbumListType.RECENT),
+    FREQUENT("최다 재생", R.string.home_section_frequent, AlbumListType.FREQUENT),
+    RANDOM("랜덤 추천", R.string.home_section_random, AlbumListType.RANDOM),
+    STARRED("즐겨찾기 앨범", R.string.home_section_starred, AlbumListType.STARRED),
 }
 
 /** One home section with its visibility, in display order. */

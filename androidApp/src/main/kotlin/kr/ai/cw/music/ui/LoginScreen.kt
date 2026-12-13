@@ -1,5 +1,7 @@
 package kr.ai.cw.music.ui
 
+import kr.ai.cw.music.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -65,6 +67,12 @@ fun LoginScreen(
     var statusIsError by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
+    val errorServerName = stringResource(R.string.login_error_server_name)
+    val errorServerAddress =
+        stringResource(R.string.login_error_server_address)
+    val errorCredentials = stringResource(R.string.login_error_credentials)
+    val errorHttpConsent =
+        stringResource(R.string.login_error_http_consent)
 
     val normalizedAddress = remember(kind, serverAddress) {
         if (kind == ServerKind.CW_MUSIC) MusicServer.CW_MUSIC_BASE_URL
@@ -74,23 +82,23 @@ fun LoginScreen(
 
     fun login() {
         if (kind == ServerKind.GENERIC_NAVIDROME && serverName.isBlank()) {
-            statusMessage = "서버 이름을 입력해 주세요."
+            statusMessage = errorServerName
             statusIsError = true
             return
         }
         val baseUrl = normalizedAddress
         if (baseUrl == null) {
-            statusMessage = "서버 주소를 확인해 주세요. 예: music.example.com"
+            statusMessage = errorServerAddress
             statusIsError = true
             return
         }
         if (username.isBlank() || password.isEmpty()) {
-            statusMessage = "아이디와 비밀번호를 입력해 주세요."
+            statusMessage = errorCredentials
             statusIsError = true
             return
         }
         if (needsHttpConsent && !httpConsent) {
-            statusMessage = "HTTP 접속 위험을 확인하고 동의해 주세요."
+            statusMessage = errorHttpConsent
             statusIsError = true
             return
         }
@@ -130,27 +138,27 @@ fun LoginScreen(
         verticalArrangement = Arrangement.Center,
     ) {
         if (onCancel != null) {
-            TextButton(onClick = onCancel) { Text("← 취소") }
+            TextButton(onClick = onCancel) { Text(stringResource(R.string.login_cancel)) }
             Spacer(modifier = Modifier.height(8.dp))
         }
-        Text(text = "cwMusic Player", style = MaterialTheme.typography.headlineLarge)
+        Text(text = stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "음악 서버를 선택하고 로그인해 주세요.",
+            text = stringResource(R.string.login_title_hint),
             style = MaterialTheme.typography.bodyMedium,
         )
         Spacer(modifier = Modifier.height(24.dp))
 
         ServerKindRow(
             selected = kind == ServerKind.CW_MUSIC,
-            title = "cw Music",
+            title = MusicServer.CW_MUSIC_NAME,
             subtitle = null,
             onClick = { kind = ServerKind.CW_MUSIC },
         )
         ServerKindRow(
             selected = kind == ServerKind.GENERIC_NAVIDROME,
-            title = "일반 Navidrome",
-            subtitle = "서버 이름과 주소를 직접 입력",
+            title = stringResource(R.string.login_generic_server),
+            subtitle = stringResource(R.string.login_generic_server_sub),
             onClick = { kind = ServerKind.GENERIC_NAVIDROME },
         )
 
@@ -159,7 +167,7 @@ fun LoginScreen(
             OutlinedTextField(
                 value = serverName,
                 onValueChange = { serverName = it },
-                label = { Text("서버 이름") },
+                label = { Text(stringResource(R.string.login_server_name)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -170,7 +178,7 @@ fun LoginScreen(
                     serverAddress = it
                     httpConsent = false
                 },
-                label = { Text("서버 주소") },
+                label = { Text(stringResource(R.string.login_server_address)) },
                 placeholder = { Text("music.example.com") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -186,9 +194,7 @@ fun LoginScreen(
                     onCheckedChange = { httpConsent = it },
                 )
                 Text(
-                    text = "이 주소는 HTTP입니다. 아이디와 인증 정보가 암호화되지 않은 채 " +
-                        "전송되어 노출·변조될 수 있습니다. HTTPS 사용을 권장합니다. " +
-                        "위험을 이해하고 이 서버에 접속합니다.",
+text = stringResource(R.string.login_http_warning),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -198,7 +204,7 @@ fun LoginScreen(
         OutlinedTextField(
             value = username,
             onValueChange = { username = it },
-            label = { Text("아이디") },
+            label = { Text(stringResource(R.string.login_username)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -206,7 +212,7 @@ fun LoginScreen(
         OutlinedTextField(
             value = password,
             onValueChange = { password = it },
-            label = { Text("비밀번호") },
+            label = { Text(stringResource(R.string.login_password)) },
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -222,7 +228,7 @@ fun LoginScreen(
             if (loading) {
                 CircularProgressIndicator()
             } else {
-                Text("로그인")
+                Text(stringResource(R.string.login_button))
             }
         }
 

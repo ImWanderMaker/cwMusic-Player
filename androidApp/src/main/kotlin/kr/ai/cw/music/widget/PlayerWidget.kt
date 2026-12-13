@@ -94,15 +94,31 @@ class PlayerWidgetProvider : AppWidgetProvider() {
         val views = RemoteViews(context.packageName, R.layout.widget_player)
         views.setTextViewText(
             R.id.widget_title,
-            title?.takeIf { it.isNotBlank() } ?: "cwMusic Player",
+            title?.takeIf { it.isNotBlank() }
+                ?: context.getString(R.string.app_name),
         )
         views.setTextViewText(
             R.id.widget_artist,
-            artist?.takeIf { it.isNotBlank() } ?: "재생 중인 곡 없음",
+            artist?.takeIf { it.isNotBlank() }
+                ?: context.getString(R.string.widget_no_track),
         )
         views.setTextViewText(
             R.id.widget_play_pause,
             if (isPlaying) "⏸" else "▶",
+        )
+        views.setContentDescription(
+            R.id.widget_previous,
+            context.getString(R.string.a11y_previous),
+        )
+        views.setContentDescription(
+            R.id.widget_play_pause,
+            context.getString(
+                if (isPlaying) R.string.a11y_pause else R.string.a11y_play,
+            ),
+        )
+        views.setContentDescription(
+            R.id.widget_next,
+            context.getString(R.string.a11y_next),
         )
         views.setOnClickPendingIntent(
             R.id.widget_previous,

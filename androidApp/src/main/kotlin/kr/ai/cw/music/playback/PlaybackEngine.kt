@@ -42,8 +42,10 @@ enum class RepeatMode { OFF, ALL, ONE }
  *
  * Shuffle is the player's shuffle (current track kept, following
  * order shuffled, original order restored when turned off).
+ * Playback-state restore (spec 3.2, phase 9) is [restoreQueue];
+ * persistence lives in data.PlaybackStateStore.
  * TODO: smart shuffle (spec 3.2), queue reorder/removal,
- * Gapless tuning, playback-state restore after reboot.
+ * Gapless tuning.
  * EQ/ReplayGain live in the service (AudioEffects, phase 6).
  */
 class PlaybackController(context: Context) {
@@ -87,9 +89,28 @@ class PlaybackController(context: Context) {
     val currentTrack: Track?
         get() = queue.getOrNull(currentIndex)
 
+    /**
+     * True once the MediaController has connected and the live
+     * session state has been synced. State restore must wait for
+     * this: before connecting, an empty local [queue] does not
+     * mean the service has nothing playing.
+     */
+    var isConnected: Boolean by mutableStateOf(false)
+        private set
+
+    /**
+     * True while the queue is a restored-but-not-yet-played state.
+     * The saver skips persisting in this window: the saved copy is
+     * already identical, and the player's reported position may
+     * not have settled to the restored position yet.
+     */
+    var isRestoredPaused: Boolean by mutableStateOf(false)
+        private set
+
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) {
             isPlaying = playing
+            if (playing) isRestoredPaused = false
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -141,6 +162,7 @@ class PlaybackController(context: Context) {
                     controller = connected
                     connected.addListener(listener)
                     syncFromPlayer()
+                    isConnected = true
                     val actions = pendingActions.toList()
                     pendingActions.clear()
                     actions.forEach { it(connected) }
@@ -196,11 +218,59 @@ class PlaybackController(context: Context) {
         val start = startIndex.coerceIn(0, tracks.lastIndex)
         queue = tracks
         currentIndex = start
+        isRestoredPaused = false
         val items = tracks.map { trackToMediaItem(it, streamUrl(it), coverUrl(it)) }
         withController { player ->
             player.setMediaItems(items, start, 0L)
             player.prepare()
             player.play()
+        }
+    }
+
+    /**
+     * Restores a saved queue paused (spec 3.2: relaunch / reboot /
+     * crash restore the last track, position, queue, shuffle and
+     * repeat, paused). Never starts playback by itself; the user
+     * presses play (mini player / 이어서 듣기). Callers must only
+     * call this when [isConnected] and the live queue is empty, so
+     * ongoing background playback is never overwritten.
+     */
+    fun restoreQueue(
+        tracks: List<Track>,
+        startIndex: Int,
+        positionMs: Long,
+        shuffle: Boolean,
+        repeat: RepeatMode,
+        speed: Float,
+        streamUrl: (Track) -> String,
+        coverUrl: (Track) -> String? = { null },
+    ) {
+        if (tracks.isEmpty()) return
+        val start = startIndex.coerceIn(0, tracks.lastIndex)
+        val startPosition = positionMs.coerceAtLeast(0L)
+        queue = tracks
+        currentIndex = start
+        isPlaying = false
+        isRestoredPaused = true
+        this.positionMs = startPosition
+        durationMs = tracks[start].durationSeconds?.times(1000L) ?: 0L
+        shuffleEnabled = shuffle
+        repeatMode = repeat
+        playbackSpeed = speed.coerceIn(0.5f, 2f)
+        val items = tracks.map { trackToMediaItem(it, streamUrl(it), coverUrl(it)) }
+        val repeatModeValue = when (repeat) {
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+        }
+        val targetSpeed = playbackSpeed
+        withController { player ->
+            player.setMediaItems(items, start, startPosition)
+            player.shuffleModeEnabled = shuffle
+            player.repeatMode = repeatModeValue
+            player.setPlaybackSpeed(targetSpeed)
+            player.prepare()
+            player.pause()
         }
     }
 
@@ -246,6 +316,7 @@ class PlaybackController(context: Context) {
 
     /** Jump to a queue position (queue screen tap). */
     fun jumpTo(index: Int) {
+        isRestoredPaused = false
         if (index !in queue.indices) return
         currentIndex = index
         withController { player ->
@@ -255,6 +326,7 @@ class PlaybackController(context: Context) {
     }
 
     fun seekTo(positionMs: Long) {
+        isRestoredPaused = false
         val target = positionMs.coerceAtLeast(0L)
         this.positionMs = target
         withController { player -> player.seekTo(target) }
@@ -285,6 +357,7 @@ class PlaybackController(context: Context) {
 
     /** 일반 -> 일반 셔플 toggle (spec 3.2). Smart shuffle is TODO. */
     fun toggleShuffle() {
+        isRestoredPaused = false
         shuffleEnabled = !shuffleEnabled
         val target = shuffleEnabled
         withController { player -> player.shuffleModeEnabled = target }
@@ -292,6 +365,7 @@ class PlaybackController(context: Context) {
 
     /** 반복 끔 -> 전체 -> 한곡 -> 끔 (spec 3.2). */
     fun cycleRepeat() {
+        isRestoredPaused = false
         repeatMode = when (repeatMode) {
             RepeatMode.OFF -> RepeatMode.ALL
             RepeatMode.ALL -> RepeatMode.ONE
@@ -398,6 +472,7 @@ class PlaybackController(context: Context) {
     }
 
     fun stop() {
+        isRestoredPaused = false
         queue = emptyList()
         currentIndex = -1
         isPlaying = false
@@ -441,6 +516,7 @@ class PlaybackController(context: Context) {
     }
 
     fun release() {
+        isConnected = false
         controller?.removeListener(listener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controller = null

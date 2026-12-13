@@ -1,5 +1,7 @@
 package kr.ai.cw.music.ui
 
+import kr.ai.cw.music.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,10 +55,10 @@ fun DownloadsScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        SectionTitle("다운로드")
+        SectionTitle(stringResource(R.string.downloads_title))
         if (offlineMode) {
             Text(
-                text = "오프라인 모드: 다운로드한 곡만 표시·재생합니다.",
+                text = stringResource(R.string.downloads_offline_note),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -64,18 +66,22 @@ fun DownloadsScreen(
         }
         if (completed.isNotEmpty()) {
             Text(
-                text = "${completed.size}곡 · ${formatBytes(completed.sumOf { it.sizeBytes })}",
+                text = stringResource(
+                    R.string.downloads_summary,
+                    completed.size,
+                    formatBytes(completed.sumOf { it.sizeBytes }),
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
         if (completed.isEmpty() && activeStates.isEmpty()) {
-            MessageBox("다운로드한 곡이 없습니다. 곡 메뉴에서 다운로드할 수 있습니다.")
+            MessageBox(stringResource(R.string.downloads_empty))
             return
         }
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             if (activeStates.isNotEmpty()) {
-                item(key = "active-title") { SectionTitle("진행 중") }
+                item(key = "active-title") { SectionTitle(stringResource(R.string.downloads_in_progress)) }
                 items(activeStates.entries.toList(), key = { it.key }) { (key, state) ->
                     val trackId = key.substringAfter(':')
                     Column(
@@ -85,9 +91,9 @@ fun DownloadsScreen(
                     ) {
                         Text(
                             text = when (state) {
-                                is DownloadState.Queued -> "대기 중"
-                                is DownloadState.Downloading -> "다운로드 중"
-                                is DownloadState.Failed -> "실패"
+                                is DownloadState.Queued -> stringResource(R.string.downloads_state_queued)
+                                is DownloadState.Downloading -> stringResource(R.string.downloads_state_downloading)
+                                is DownloadState.Failed -> stringResource(R.string.downloads_state_failed)
                             },
                             style = MaterialTheme.typography.titleSmall,
                         )
@@ -121,14 +127,14 @@ fun DownloadsScreen(
                                     onClick = {
                                         downloads.clearFailure(session.server, trackId)
                                     },
-                                ) { Text("닫기") }
+                                ) { Text(stringResource(R.string.common_close)) }
                             }
                         }
                     }
                 }
             }
             if (completed.isNotEmpty()) {
-                item(key = "done-title") { SectionTitle("완료") }
+                item(key = "done-title") { SectionTitle(stringResource(R.string.downloads_completed)) }
                 itemsIndexed(
                     completed,
                     key = { _, entry -> entry.track.id },
@@ -185,7 +191,7 @@ fun OfflineLibraryScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         SectionTitle(title)
         Text(
-            text = "오프라인 모드: 다운로드한 곡만 표시합니다.",
+            text = stringResource(R.string.downloads_offline_library_note),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -194,7 +200,7 @@ fun OfflineLibraryScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text("다운로드한 곡에서 검색") },
+                label = { Text(stringResource(R.string.downloads_search_label)) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -202,7 +208,7 @@ fun OfflineLibraryScreen(
             )
         }
         if (tracks.isEmpty()) {
-            MessageBox("다운로드한 곡이 없습니다.")
+            MessageBox(stringResource(R.string.downloads_none))
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
