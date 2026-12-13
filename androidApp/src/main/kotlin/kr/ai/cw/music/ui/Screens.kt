@@ -1,5 +1,6 @@
 package kr.ai.cw.music.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -186,6 +187,9 @@ fun HomeScreen(
                 return androidx.compose.ui.unit.Velocity.Zero
             }
         }
+    }
+    BackHandler(enabled = viewAllSection != null) {
+        viewAllSection = null
     }
     val openSection = viewAllSection
     if (openSection != null) {
@@ -597,7 +601,7 @@ private fun HomeSectionAllScreen(
 }
 
 /** Library categories (spec section 7 / UI-04, nine entries). */
-private enum class LibraryCategory(
+enum class LibraryCategory(
     val icon: String,
     @androidx.annotation.StringRes val titleRes: Int,
 ) {
@@ -627,6 +631,8 @@ private enum class LibraryCategory(
 fun LibraryScreen(
     session: Session,
     prefs: LibraryPrefs,
+    category: LibraryCategory?,
+    onCategoryChange: (LibraryCategory?) -> Unit,
     currentTrackId: String?,
     isDownloaded: (Track) -> Boolean,
     actions: TrackListActions,
@@ -635,8 +641,12 @@ fun LibraryScreen(
     onPlayTracks: (List<Track>, Int) -> Unit,
     onTrackMenu: (Track) -> TrackMenuActions,
 ) {
-    var category by remember(session) {
-        mutableStateOf<LibraryCategory?>(null)
+    // Category state is hoisted to AppRoot so returning from
+    // an album/artist detail lands back on the same category
+    // list instead of resetting, and back from a category
+    // returns to the library list (not home).
+    BackHandler(enabled = category != null) {
+        onCategoryChange(null)
     }
     val current = category
     if (current == null) {
@@ -645,7 +655,7 @@ fun LibraryScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { category = entry }
+                        .clickable { onCategoryChange(entry) }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -677,7 +687,7 @@ fun LibraryScreen(
         currentTrackId = currentTrackId,
         isDownloaded = isDownloaded,
         actions = actions,
-        onBack = { category = null },
+        onBack = { onCategoryChange(null) },
         onArtistClick = onArtistClick,
         onAlbumClick = onAlbumClick,
         onPlayTracks = onPlayTracks,
@@ -736,6 +746,19 @@ private fun LibraryCategoryScreen(
         mutableIntStateOf(0)
     }
     val scope = rememberCoroutineScope()
+
+    // Back from a genre/year/album-artist sub-list returns to
+    // that category's list; registered after LibraryScreen's
+    // handler so it wins while a sub-list is open.
+    BackHandler(
+        enabled = selectedGenre != null ||
+            selectedYear != null ||
+            selectedAlbumArtist != null,
+    ) {
+        selectedGenre = null
+        selectedYear = null
+        selectedAlbumArtist = null
+    }
 
     fun viewPref(screen: String, defaultSort: String) =
         prefs.viewPref(session.scope, screen, defaultSort)

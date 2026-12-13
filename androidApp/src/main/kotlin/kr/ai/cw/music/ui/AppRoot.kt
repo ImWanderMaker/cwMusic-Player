@@ -297,6 +297,11 @@ private fun AppContent(
         )
     }
     var detailStack by remember { mutableStateOf<List<Detail>>(emptyList()) }
+    // Hoisted so back from a detail returns to the same
+    // library category list.
+    var libraryCategory by remember {
+        mutableStateOf<LibraryCategory?>(null)
+    }
     var showPlayer by remember { mutableStateOf(false) }
     // Notification / lock-screen / widget tap: open the full
     // player, including when the app was already running.
@@ -482,6 +487,7 @@ private fun AppContent(
         accounts = accountStore.loadAll()
         tab = Tab.HOME
         detailStack = emptyList()
+        libraryCategory = null
         showPlayer = false
         showQueue = false
         showSettings = false
@@ -2732,6 +2738,8 @@ private fun AppContent(
                     tab == Tab.LIBRARY -> LibraryScreen(
                         session = session,
                         prefs = libraryPrefs,
+                        category = libraryCategory,
+                        onCategoryChange = { libraryCategory = it },
                         currentTrackId = playback.currentTrack?.id,
                         isDownloaded = { track ->
                             downloadManager.isDownloaded(session.server, track.id)

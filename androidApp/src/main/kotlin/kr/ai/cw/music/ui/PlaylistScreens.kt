@@ -8,6 +8,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,11 +43,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -57,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kr.ai.cw.music.R
@@ -1006,6 +1011,31 @@ fun PlaylistDetailScreen(
     var draggingIndex by remember(session, playlist.id) {
         mutableStateOf<Int?>(null)
     }
+    // Continuous multi-row drag: target is computed from the
+    // index where the drag started plus the accumulated
+    // offset (not from the current index, which would
+    // double-count), plus edge auto-scroll compensation.
+    var dragStartIndex by remember(session, playlist.id) {
+        mutableStateOf<Int?>(null)
+    }
+    var dragScrollCompensation by remember(session, playlist.id) {
+        mutableFloatStateOf(0f)
+    }
+    var autoScrollDir by remember(session, playlist.id) {
+        mutableIntStateOf(0)
+    }
+    var lastDragTotal by remember(session, playlist.id) {
+        mutableFloatStateOf(0f)
+    }
+    var dragRowHeightPx by remember(session, playlist.id) {
+        mutableFloatStateOf(180f)
+    }
+    var listRootY by remember(session, playlist.id) {
+        mutableFloatStateOf(0f)
+    }
+    var listHeightPx by remember(session, playlist.id) {
+        mutableFloatStateOf(0f)
+    }
     val scope = rememberCoroutineScope()
     val coverUpdated = stringResource(R.string.playlists_cover_updated)
     val coverUnconfirmed =
@@ -1418,15 +1448,74 @@ fun PlaylistDetailScreen(
                 if (visibleTracks.isEmpty()) {
                     MessageBox(stringResource(R.string.common_no_tracks))
                 } else {
+                    // Stable keys (id + occurrence among
+                    // duplicates): a key containing the index
+                    // changes on every swap, disposing the
+                    // dragged row and killing the gesture
+                    // after one step.
+                    val stableKeys = remember(visibleTracks) {
+                        val seen = mutableMapOf<String, Int>()
+                        visibleTracks.map { track ->
+                            val occurrence =
+                                seen[track.id] ?: 0
+                            seen[track.id] = occurrence + 1
+                            "${track.id}#$occurrence"
+                        }
+                    }
+                    fun applyDrag(totalDrag: Float) {
+                        val start = dragStartIndex ?: return
+                        val from = draggingIndex ?: return
+                        val order = (dragOrder ?: current.tracks)
+                            .toMutableList()
+                        if (from !in order.indices) return
+                        val steps = ((totalDrag +
+                            dragScrollCompensation) /
+                            dragRowHeightPx).roundToInt()
+                        val to = (start + steps)
+                            .coerceIn(0, order.lastIndex)
+                        if (to != from) {
+                            val moved = order.removeAt(from)
+                            order.add(to, moved)
+                            dragOrder = order
+                            draggingIndex = to
+                        }
+                    }
+                    // Hold near the top/bottom edge to keep
+                    // scrolling (and moving) through long lists.
+                    LaunchedEffect(
+                        autoScrollDir,
+                        draggingIndex != null,
+                    ) {
+                        if (autoScrollDir == 0 ||
+                            draggingIndex == null
+                        ) {
+                            return@LaunchedEffect
+                        }
+                        while (true) {
+                            delay(16)
+                            val consumed =
+                                playlistListState.scrollBy(
+                                    autoScrollDir * 28f,
+                                )
+                            if (consumed == 0f) break
+                            dragScrollCompensation += consumed
+                            applyDrag(lastDragTotal)
+                        }
+                    }
                     LazyColumn(
                         state = playlistListState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onGloballyPositioned { coordinates ->
+                                listRootY =
+                                    coordinates.positionInRoot().y
+                                listHeightPx =
+                                    coordinates.size.height.toFloat()
+                            },
                     ) {
                         itemsIndexed(
                             visibleTracks,
-                            key = { index, track ->
-                                "$index-${track.id}"
-                            },
+                            key = { index, _ -> stableKeys[index] },
                         ) { index, track ->
                             val serverIndex =
                                 if (pref.sort == SortKeys.SERVER &&
@@ -1441,6 +1530,12 @@ fun PlaylistDetailScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onSizeChanged { size ->
+                                        if (size.height > 0) {
+                                            dragRowHeightPx =
+                                                size.height.toFloat()
+                                        }
+                                    }
                                     .dragLifted(
                                         draggingIndex == index,
                                     ),
@@ -1517,46 +1612,42 @@ fun PlaylistDetailScreen(
                                         lifted =
                                             draggingIndex == index,
                                         onPressedChange = { pressed ->
-                                            draggingIndex =
-                                                if (pressed) {
-                                                    index
-                                                } else if (
-                                                    draggingIndex ==
-                                                    index
-                                                ) {
-                                                    null
-                                                } else {
-                                                    draggingIndex
+                                            if (pressed) {
+                                                draggingIndex = index
+                                                dragStartIndex = index
+                                                dragScrollCompensation =
+                                                    0f
+                                                lastDragTotal = 0f
+                                                autoScrollDir = 0
+                                            } else {
+                                                autoScrollDir = 0
+                                                if (lastDragTotal == 0f) {
+                                                    draggingIndex = null
+                                                    dragStartIndex = null
                                                 }
+                                            }
                                         },
-                                        onDrag = { deltaY, itemHeightPx ->
-                                            val order =
-                                                (dragOrder
-                                                    ?: current.tracks)
-                                                    .toMutableList()
-                                            val from = order.indexOfFirst {
-                                                it.id == track.id
+                                        onDrag = { totalDrag,
+                                            pointerRootY ->
+                                            lastDragTotal = totalDrag
+                                            val relativeY =
+                                                pointerRootY - listRootY
+                                            autoScrollDir = when {
+                                                relativeY < 120f -> -1
+                                                listHeightPx > 0f &&
+                                                    relativeY >
+                                                    listHeightPx - 120f ->
+                                                    1
+                                                else -> 0
                                             }
-                                            if (from < 0) {
-                                                return@DragHandle
-                                            }
-                                            val steps = (
-                                                deltaY / itemHeightPx
-                                                ).roundToInt()
-                                            val to = (from + steps)
-                                                .coerceIn(
-                                                    0, order.lastIndex,
-                                                )
-                                            if (to != from) {
-                                                val moved =
-                                                    order.removeAt(from)
-                                                order.add(to, moved)
-                                                dragOrder = order
-                                                draggingIndex = to
-                                            }
+                                            applyDrag(totalDrag)
                                         },
                                         onDragEnd = {
+                                            autoScrollDir = 0
                                             draggingIndex = null
+                                            dragStartIndex = null
+                                            dragScrollCompensation = 0f
+                                            lastDragTotal = 0f
                                             val order = dragOrder
                                             if (order != null &&
                                                 order.map { it.id } !=
@@ -1673,7 +1764,10 @@ private fun DragHandle(
     onDragEnd: () -> Unit,
 ) {
     var totalDrag by remember { mutableFloatStateOf(0f) }
-    var rowHeightPx by remember { mutableFloatStateOf(180f) }
+    var handleRootY by remember { mutableFloatStateOf(0f) }
+    var startPointerRootY by remember { mutableFloatStateOf(0f) }
+    val currentOnDrag by rememberUpdatedState(onDrag)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     val dragLabel = stringResource(R.string.a11y_drag_handle)
     Text(
         text = "≡",
@@ -1684,30 +1778,31 @@ private fun DragHandle(
             MaterialTheme.colorScheme.onSurfaceVariant
         },
         modifier = Modifier
-            .layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints)
-                rowHeightPx = (placeable.height * 3).toFloat()
-                    .coerceAtLeast(120f)
-                layout(placeable.width, placeable.height) {
-                    placeable.placeRelative(0, 0)
-                }
+            .onGloballyPositioned { coordinates ->
+                handleRootY = coordinates.positionInRoot().y
             }
             .dragHandlePress(onPressedChange)
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
-                    onDragStart = { totalDrag = 0f },
+                    onDragStart = { offset ->
+                        totalDrag = 0f
+                        startPointerRootY = handleRootY + offset.y
+                    },
                     onDragEnd = {
                         totalDrag = 0f
-                        onDragEnd()
+                        currentOnDragEnd()
                     },
                     onDragCancel = {
                         totalDrag = 0f
-                        onDragEnd()
+                        currentOnDragEnd()
                     },
                 ) { change, dragAmount ->
                     change.consume()
                     totalDrag += dragAmount
-                    onDrag(totalDrag, rowHeightPx)
+                    currentOnDrag(
+                        totalDrag,
+                        startPointerRootY + totalDrag,
+                    )
                 }
             }
             .semantics { contentDescription = dragLabel }
