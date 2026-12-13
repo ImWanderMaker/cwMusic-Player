@@ -1394,7 +1394,8 @@ private fun AppContent(
     // reporting here is correct; offline reports are queued and
     // flushed when back online (spec 4.3).
     val playingTrack = playback.currentTrack
-    LaunchedEffect(playingTrack?.id, currentAccount.id, offlineMode) {
+    val playSequence = playback.playSequence
+    LaunchedEffect(playingTrack?.id, currentAccount.id, offlineMode, playSequence) {
         val track = playingTrack ?: return@LaunchedEffect
         // Scanned local-only files have no server identity;
         // never report them to the server.
@@ -1425,19 +1426,12 @@ private fun AppContent(
                 submission = false, timeMs = System.currentTimeMillis(),
             )
         }
-        var reported = false
-        while (true) {
+        while (playSequence == playback.playSequence) {
             playback.refreshPosition()
             val durationMs = playback.durationMs.takeIf { it > 0L }
                 ?: track.durationSeconds?.times(1000L)
             if (durationMs != null && durationMs > 0L) {
-                val thresholdMs = minOf(durationMs / 2, 240_000L)
-                // Repeat-one / restart: count the next play again.
-                if (reported && playback.positionMs < thresholdMs / 2) {
-                    reported = false
-                }
-                if (!reported && playback.positionMs >= thresholdMs) {
-                    reported = true
+                if (playback.claimListen(playSequence, durationMs)) {
                     val item = PendingScrobble(
                         accountId = currentAccount.id,
                         trackId = track.id,
