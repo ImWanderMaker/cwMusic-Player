@@ -669,7 +669,7 @@
     <string name="settings_multi_linked">연동 모드</string>
     <string name="settings_multi_independent">독립 모드</string>
     <string name="settings_multi_server_title">연결 서버 주소</string>
-    <string name="settings_multi_server_note">일반 Navidrome 서버에서 자체 구축한 연결 서버를 쓸 때 입력합니다. cw Music은 자동 적용됩니다.</string>
+    <string name="settings_multi_server_note">일반 Navidrome 서버에서 자체 구축한 연결 서버를 쓸 때 입력합니다. cwMusic은 자동 적용됩니다.</string>
     <string name="settings_multi_server_hint">https://connect.example.com</string>
     <string name="settings_multi_device_name_title">이 기기 이름</string>
     <string name="settings_multi_device_name_hint">기기 이름</string>
@@ -789,7 +789,7 @@
     <string name="downloads_search_short">검색</string>
     <string name="player_extras_open">추가 재생 버튼 펼치기</string>
     <string name="player_extras_close">추가 재생 버튼 접기</string>
-    <string name="home_smart_mix">스마트 재생</string>
+    <string name="home_smart_mix">스마트 추천</string>
     <string name="home_stat_tracks">곡</string>
     <string name="home_stat_albums">앨범</string>
     <string name="home_stat_artists">아티스트</string>

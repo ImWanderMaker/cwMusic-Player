@@ -7,13 +7,13 @@ Jetpack Compose UI + Media3 재생 엔진을 기반으로 하며, iOS 확장은 
 
 ## 현재 상태: Player 명세 구현 완료 (잔여 1/3·2/3·3/3 최종 감사 반영)
 
-표시명은 앱 `cwMusic Player`, 서버 `cw Music`입니다. 아래는 코드에
+표시명은 앱 `cwMusic Player`, 서버 `cwMusic`입니다. 아래는 코드에
 실제로 들어간 기능이며, 실기기·실서버·실차에서 검증된 것과는
 구분합니다(아래 "한계" 참조).
 
 ### 구현 완료
 
-- **서버·계정**: cw Music(고정 HTTPS, 주소 숨김)/일반 Navidrome
+- **서버·계정**: cwMusic(고정 HTTPS, 주소 숨김)/일반 Navidrome
   선택, HTTP 경고·동의, 다중 서버·계정 추가·전환·삭제(삭제 시
   로컬 라이브러리·검색 기록·재생 상태 정리, 다운로드 파일 유지),
   Keystore AES-GCM 암호화 저장·자동 로그인, 역할(다운로드/공유

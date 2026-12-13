@@ -1,5 +1,10 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberUpdatedState
+
 import kr.ai.cw.music.R
 import kr.ai.cw.music.playback.PlaybackService
 import kr.ai.cw.music.data.StartScreen
@@ -2507,6 +2512,7 @@ private fun AppContent(
                         playback = playback,
                         offlineMode = offlineMode,
                         onOpenPlayer = { showPlayer = true },
+                        menuFor = { trackMenu(it) },
                         onClose = {
                             // Close pauses local playback and shows
                             // the continue card (spec UI-03);
@@ -2900,12 +2906,14 @@ private fun SplashScreen() {
  * No heart/download buttons here (spec 7).
  */
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun MiniPlayer(
     session: Session,
     playback: PlaybackController,
     offlineMode: Boolean,
     onOpenPlayer: () -> Unit,
     onClose: () -> Unit,
+    menuFor: (Track) -> TrackMenuActions,
 ) {
     val track = playback.currentTrack ?: return
 
@@ -2917,11 +2925,41 @@ private fun MiniPlayer(
     }
 
     val openPlayerLabel = stringResource(R.string.a11y_open_player)
+    var expanded by remember(track.id) { mutableStateOf(false) }
+    var rating by remember(track.id) { mutableStateOf(false) }
+    val open by rememberUpdatedState(onOpenPlayer)
+    val close by rememberUpdatedState(onClose)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClickLabel = openPlayerLabel, onClick = onOpenPlayer)
+            .pointerInput(playback, track.id) {
+                val threshold = 32.dp.toPx()
+                var dx = 0f
+                var dy = 0f
+                detectDragGestures(
+                    onDragStart = { dx = 0f; dy = 0f },
+                    onDragEnd = {
+                        when {
+                            kotlin.math.abs(dx) > kotlin.math.abs(dy) -> {
+                                if (dx < -threshold) playback.next()
+                                if (dx > threshold) playback.previous()
+                            }
+                            dy < -threshold -> open()
+                            dy > threshold -> close()
+                        }
+                    },
+                ) { change, delta ->
+                    change.consume()
+                    dx += delta.x
+                    dy += delta.y
+                }
+            }
+            .combinedClickable(
+                onClickLabel = openPlayerLabel,
+                onClick = onOpenPlayer,
+                onLongClick = { expanded = true },
+            )
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2983,6 +3021,25 @@ private fun MiniPlayer(
                 .fillMaxWidth()
                 .padding(top = 8.dp),
         )
+    if (expanded || rating) {
+        val actions = menuFor(track)
+        TrackMenu(
+            actions = actions,
+            starred = actions.isStarred,
+            expanded = expanded,
+            onDismiss = { expanded = false },
+            onRatingRequest = { rating = true },
+            onStarToggled = { /* AppRoot owns starredOverrides. */ },
+        )
+        if (rating) {
+            RatingDialog(
+                title = track.title,
+                rating = actions.rating ?: track.rating,
+                onDismiss = { rating = false },
+                onRate = { actions.onRate?.invoke(it) },
+            )
+        }
+    }
     }
 }
 

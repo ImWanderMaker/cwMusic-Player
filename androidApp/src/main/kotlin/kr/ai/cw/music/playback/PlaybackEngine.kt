@@ -704,23 +704,15 @@ class PlaybackController(context: Context) {
             return
         }
         isRestoredPaused = false
-        val currentId = currentTrack?.id
-        val currentOccurrence = queue
-            .take(currentIndex + 1).count { it.id == currentId }
+        // Follow the actual queue entry, including when identical IDs cross.
         queue = queue.toMutableList().apply {
             add(to, removeAt(from))
         }
-        if (currentId != null) {
-            var seen = 0
-            val index = queue.indexOfFirst { track ->
-                if (track.id == currentId) {
-                    seen++
-                    seen == currentOccurrence
-                } else {
-                    false
-                }
-            }
-            if (index >= 0) currentIndex = index
+        currentIndex = when {
+            currentIndex == from -> to
+            from < currentIndex && currentIndex <= to -> currentIndex - 1
+            to <= currentIndex && currentIndex < from -> currentIndex + 1
+            else -> currentIndex
         }
         withController { player -> player.moveMediaItem(from, to) }
     }

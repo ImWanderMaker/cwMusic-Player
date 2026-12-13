@@ -916,7 +916,7 @@ fun TrackRow(
 }
 
 @Composable
-private fun TrackMenu(
+internal fun TrackMenu(
     actions: TrackMenuActions,
     starred: Boolean,
     expanded: Boolean,

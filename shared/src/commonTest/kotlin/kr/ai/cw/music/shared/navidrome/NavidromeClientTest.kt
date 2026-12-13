@@ -210,6 +210,8 @@ class NavidromePlaylistTest {
         )
         assertTrue(url.startsWith("https://music.cw.ai.kr/rest/download.view?"))
         assertTrue(url.contains("id=song%2F1"))
+        assertTrue("format=raw" in url.substringAfter('?').split('&'))
+        assertEquals("cwMusic", server.name)
         assertFalse(url.contains("secret-password"))
         assertFalse(url.contains("maxBitRate"))
     }

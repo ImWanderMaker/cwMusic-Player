@@ -667,7 +667,7 @@
     <string name="settings_multi_linked">Linked mode</string>
     <string name="settings_multi_independent">Independent mode</string>
     <string name="settings_multi_server_title">Connect server address</string>
-    <string name="settings_multi_server_note">For a self-hosted connect server with a generic Navidrome server. cw Music applies its own automatically.</string>
+    <string name="settings_multi_server_note">For a self-hosted connect server with a generic Navidrome server. cwMusic applies its own automatically.</string>
     <string name="settings_multi_server_hint">https://connect.example.com</string>
     <string name="settings_multi_device_name_title">This device\'s name</string>
     <string name="settings_multi_device_name_hint">Device name</string>
@@ -787,7 +787,7 @@
     <string name="downloads_search_short">Search</string>
     <string name="player_extras_open">Expand playback controls</string>
     <string name="player_extras_close">Collapse playback controls</string>
-    <string name="home_smart_mix">Smart play</string>
+    <string name="home_smart_mix">Smart recommendations</string>
     <string name="home_stat_tracks">Tracks</string>
     <string name="home_stat_albums">Albums</string>
     <string name="home_stat_artists">Artists</string>
