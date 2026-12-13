@@ -1001,6 +1001,11 @@ fun PlaylistDetailScreen(
     var dragOrder by remember(session, playlist.id) {
         mutableStateOf<List<Track>?>(null)
     }
+    // Row currently pressed/dragged via its ≡ handle; lifted
+    // visually (shadow/scale/highlight) while held.
+    var draggingIndex by remember(session, playlist.id) {
+        mutableStateOf<Int?>(null)
+    }
     val scope = rememberCoroutineScope()
     val coverUpdated = stringResource(R.string.playlists_cover_updated)
     val coverUnconfirmed =
@@ -1434,6 +1439,11 @@ fun PlaylistDetailScreen(
                                     }
                                 }
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .dragLifted(
+                                        draggingIndex == index,
+                                    ),
                                 verticalAlignment =
                                     Alignment.CenterVertically,
                             ) {
@@ -1504,6 +1514,21 @@ fun PlaylistDetailScreen(
                                     !current.playlist.readOnly
                                 ) {
                                     DragHandle(
+                                        lifted =
+                                            draggingIndex == index,
+                                        onPressedChange = { pressed ->
+                                            draggingIndex =
+                                                if (pressed) {
+                                                    index
+                                                } else if (
+                                                    draggingIndex ==
+                                                    index
+                                                ) {
+                                                    null
+                                                } else {
+                                                    draggingIndex
+                                                }
+                                        },
                                         onDrag = { deltaY, itemHeightPx ->
                                             val order =
                                                 (dragOrder
@@ -1527,9 +1552,11 @@ fun PlaylistDetailScreen(
                                                     order.removeAt(from)
                                                 order.add(to, moved)
                                                 dragOrder = order
+                                                draggingIndex = to
                                             }
                                         },
                                         onDragEnd = {
+                                            draggingIndex = null
                                             val order = dragOrder
                                             if (order != null &&
                                                 order.map { it.id } !=
@@ -1640,6 +1667,8 @@ fun PlaylistDetailScreen(
  */
 @Composable
 private fun DragHandle(
+    lifted: Boolean,
+    onPressedChange: (Boolean) -> Unit,
     onDrag: (Float, Float) -> Unit,
     onDragEnd: () -> Unit,
 ) {
@@ -1649,7 +1678,11 @@ private fun DragHandle(
     Text(
         text = "≡",
         style = MaterialTheme.typography.titleLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = if (lifted) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
         modifier = Modifier
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints)
@@ -1659,6 +1692,7 @@ private fun DragHandle(
                     placeable.placeRelative(0, 0)
                 }
             }
+            .dragHandlePress(onPressedChange)
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragStart = { totalDrag = 0f },

@@ -37,11 +37,101 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import kr.ai.cw.music.shared.model.Album
 import kr.ai.cw.music.shared.model.Artist
 import kr.ai.cw.music.shared.model.Track
+
+
+/**
+ * Lifted look for the row being drag-reordered (playlist /
+ * queue): the row rises above its neighbours with a shadow,
+ * slight scale-up, highlighted background and accent border,
+ * animated so pressing the ≡ handle gives immediate feedback.
+ */
+@Composable
+fun Modifier.dragLifted(lifted: Boolean): Modifier {
+    val scale by animateFloatAsState(
+        targetValue = if (lifted) 1.02f else 1f,
+        label = "dragLiftScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (lifted) 16.dp else 0.dp,
+        label = "dragLiftElevation",
+    )
+    val background by animateColorAsState(
+        targetValue = if (lifted) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            Color.Transparent
+        },
+        label = "dragLiftBackground",
+    )
+    val shape = RoundedCornerShape(12.dp)
+    return this
+        .zIndex(if (lifted) 1f else 0f)
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .shadow(elevation, shape)
+        .background(background, shape)
+        .then(
+            if (lifted) {
+                Modifier.border(
+                    1.dp,
+                    MaterialTheme.colorScheme.primary,
+                    shape,
+                )
+            } else {
+                Modifier
+            },
+        )
+}
+
+/**
+ * Reports handle press/release immediately (before the drag
+ * touch slop), without consuming events, so the row can lift
+ * as soon as the ≡ handle is touched. Runs alongside the
+ * vertical-drag detector on the same handle.
+ */
+@Composable
+fun Modifier.dragHandlePress(
+    onPressedChange: (Boolean) -> Unit,
+): Modifier {
+    val current by rememberUpdatedState(onPressedChange)
+    return this.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val down = awaitPointerEvent().changes
+                    .firstOrNull { it.changedToDown() }
+                if (down == null) continue
+                current(true)
+                try {
+                    var event = awaitPointerEvent()
+                    while (event.changes.any { it.pressed }) {
+                        event = awaitPointerEvent()
+                    }
+                } finally {
+                    current(false)
+                }
+            }
+        }
+    }
+}
 
 fun formatDuration(durationSeconds: Long?): String {
     if (durationSeconds == null || durationSeconds < 0L) return ""

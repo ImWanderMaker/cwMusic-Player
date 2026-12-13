@@ -1311,6 +1311,9 @@ fun QueueScreen(
     var selectedIndexes by remember {
         mutableStateOf<Set<Int>>(emptySet())
     }
+    // Row currently pressed/dragged via its ≡ handle; lifted
+    // visually (shadow/scale/highlight) while held.
+    var draggingIndex by remember { mutableStateOf<Int?>(null) }
     val queueListState = rememberLazyListState()
     val queueScope = rememberCoroutineScope()
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1421,6 +1424,7 @@ fun QueueScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .dragLifted(draggingIndex == index)
                             .graphicsLayer {
                                 translationX = swipeOffset
                             }
@@ -1514,6 +1518,16 @@ fun QueueScreen(
                             }
                         }
                         QueueDragHandle(
+                            lifted = draggingIndex == index,
+                            onPressedChange = { pressed ->
+                                draggingIndex = if (pressed) {
+                                    index
+                                } else if (draggingIndex == index) {
+                                    null
+                                } else {
+                                    draggingIndex
+                                }
+                            },
                             onDrag = { totalDrag, rowHeightPx ->
                                 val steps = (totalDrag / rowHeightPx)
                                     .roundToInt()
@@ -1522,6 +1536,7 @@ fun QueueScreen(
                                 )
                                 if (target != index) {
                                     playback.moveInQueueTo(index, target)
+                                    draggingIndex = target
                                 }
                             },
                         )
@@ -1586,6 +1601,8 @@ private fun QueueEditButton(
 /** Drag handle for queue reorder (spec UI-07). */
 @Composable
 private fun QueueDragHandle(
+    lifted: Boolean,
+    onPressedChange: (Boolean) -> Unit,
     onDrag: (Float, Float) -> Unit,
 ) {
     var totalDrag by remember { mutableFloatStateOf(0f) }
@@ -1597,7 +1614,11 @@ private fun QueueDragHandle(
     Text(
         text = "≡",
         style = MaterialTheme.typography.titleLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = if (lifted) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
         modifier = Modifier
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints)
@@ -1607,6 +1628,7 @@ private fun QueueDragHandle(
                     placeable.placeRelative(0, 0)
                 }
             }
+            .dragHandlePress(onPressedChange)
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragStart = { totalDrag = 0f },

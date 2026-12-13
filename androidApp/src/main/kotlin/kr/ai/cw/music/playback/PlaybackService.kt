@@ -1,6 +1,8 @@
 package kr.ai.cw.music.playback
 
 import kr.ai.cw.music.R
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
@@ -31,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kr.ai.cw.music.MainActivity
 import kr.ai.cw.music.data.AccountStore
 import kr.ai.cw.music.data.DownloadManager
 import kr.ai.cw.music.data.EQ_BUILT_IN_PRESETS
@@ -197,11 +200,40 @@ class PlaybackService : MediaLibraryService() {
                 updateCustomLayout()
             }
         })
+        // Session activity: tapping the media notification /
+        // lock-screen player must open this app's MainActivity
+        // (full player). Without setSessionActivity the system
+        // has no explicit target for the tap and can hand it to
+        // another app. Component and package are explicit so
+        // the intent can never resolve elsewhere.
+        val sessionActivityIntent = Intent()
+            .setComponent(
+                ComponentName(
+                    packageName,
+                    MainActivity::class.java.name,
+                ),
+            )
+            .setPackage(packageName)
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+            .putExtra(MainActivity.EXTRA_OPEN_PLAYER, true)
+        val sessionActivity = PendingIntent.getActivity(
+            this,
+            SESSION_ACTIVITY_REQUEST_CODE,
+            sessionActivityIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE,
+        )
         mediaSession = MediaLibrarySession.Builder(
             this,
             player,
             LibraryCallback(),
-        ).build()
+        )
+            .setSessionActivity(sessionActivity)
+            .build()
         applyAudioSettings()
         updateCustomLayout()
         publishWidgetState()
@@ -1153,6 +1185,7 @@ class PlaybackService : MediaLibraryService() {
     companion object {
         /** Gap inserted between tracks when gapless is off (3.1). */
         private const val GAPLESS_OFF_GAP_MS = 1_200L
+        private const val SESSION_ACTIVITY_REQUEST_CODE = 1001
         const val ACTION_APPLY_AUDIO =
             "kr.ai.cw.music.playback.APPLY_AUDIO_SETTINGS"
         const val ACTION_SLEEP_TIMER =

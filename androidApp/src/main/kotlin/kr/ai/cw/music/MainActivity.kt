@@ -2,7 +2,11 @@ package kr.ai.cw.music
 
 import android.content.Context
 import android.content.res.Configuration
+import android.content.Intent
 import android.os.Bundle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import java.util.Locale
@@ -38,16 +42,30 @@ class MainActivity : ComponentActivity() {
         super.attachBaseContext(newBase.createConfigurationContext(config))
     }
 
+    // Incremented on every "open player" request (widget,
+    // media notification / lock-screen tap) so AppRoot reacts
+    // even when this activity was already running and the
+    // intent arrives through onNewIntent (singleTop).
+    private var openPlayerRequests by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra(EXTRA_OPEN_PLAYER, false) == true) {
+            openPlayerRequests++
+        }
         // AppRoot owns the persisted theme/accent settings and wraps
         // itself in CwMusicTheme so changes apply immediately.
         // Widget cover taps pass EXTRA_OPEN_PLAYER (spec UI-12).
-        val openPlayer = intent?.getBooleanExtra(
-            EXTRA_OPEN_PLAYER, false,
-        ) == true
         setContent {
-            AppRoot(openPlayerOnStart = openPlayer)
+            AppRoot(openPlayerRequests = openPlayerRequests)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_PLAYER, false)) {
+            openPlayerRequests++
         }
     }
 

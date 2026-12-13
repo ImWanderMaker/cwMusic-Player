@@ -135,7 +135,7 @@ private sealed interface Detail {
  * from queue -> full player -> detail stack -> tabs.
  */
 @Composable
-fun AppRoot(openPlayerOnStart: Boolean = false) {
+fun AppRoot(openPlayerRequests: Int = 0) {
     val context = LocalContext.current
     val settingsStore = remember { SettingsStore(context) }
     var themeMode by remember { mutableStateOf(settingsStore.themeMode) }
@@ -184,7 +184,7 @@ fun AppRoot(openPlayerOnStart: Boolean = false) {
                     customAccentArgb = argb
                     settingsStore.customAccentArgb = argb
                 },
-                openPlayerOnStart = openPlayerOnStart,
+                openPlayerRequests = openPlayerRequests,
             )
             }
         }
@@ -200,7 +200,7 @@ private fun AppContent(
     onAccentPresetChange: (AccentPreset) -> Unit,
     customAccentArgb: Long,
     onCustomAccentChange: (Long) -> Unit,
-    openPlayerOnStart: Boolean = false,
+    openPlayerRequests: Int = 0,
 ) {
     val context = LocalContext.current
     val accountStore = remember { AccountStore(context) }
@@ -297,7 +297,14 @@ private fun AppContent(
         )
     }
     var detailStack by remember { mutableStateOf<List<Detail>>(emptyList()) }
-    var showPlayer by remember { mutableStateOf(openPlayerOnStart) }
+    var showPlayer by remember { mutableStateOf(false) }
+    // Notification / lock-screen / widget tap: open the full
+    // player, including when the app was already running.
+    LaunchedEffect(openPlayerRequests) {
+        if (openPlayerRequests > 0) {
+            showPlayer = true
+        }
+    }
     var showQueue by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     // Manual offline mode persists across relaunch (spec 4.3).
