@@ -5,7 +5,7 @@ Jetpack Compose UI + Media3 재생 엔진을 기반으로 하며, iOS 확장은 
 
 기기 연동 서버인 cwMusic Connect는 별도 저장소이며, Player 완성 후 개발합니다.
 
-## 현재 상태: 2단계 (계정·탐색·재생)
+## 현재 상태: 3단계 (백그라운드 재생·전체 플레이어)
 
 - Kotlin Multiplatform `shared` 모듈: 도메인 모델, Navidrome Subsonic API
   클라이언트 (`ping`, 앨범 목록, 아티스트/앨범 상세, `search3`,
@@ -13,12 +13,15 @@ Jetpack Compose UI + Media3 재생 엔진을 기반으로 하며, iOS 확장은 
 - Android 앱 모듈 (`androidApp`): 서버 선택 + 로그인, 계정 저장
   (Android Keystore AES-GCM 암호화)·자동 로그인·로그아웃,
   하단 탭(홈·검색·보관함·플레이리스트·다운로드), 앨범/아티스트 상세,
-  곡 탭 시 Media3 스트리밍 재생 + 미니 플레이어
+  곡 탭 시 Media3 스트리밍 재생 + 미니 플레이어, 커버 아트(Coil 3),
+  MediaLibraryService 백그라운드 재생·알림/잠금 화면 제어,
+  전체 플레이어(탐색·셔플·반복·좋아요), 대기열 화면,
+  곡 메뉴(지금/다음에/마지막에 재생)
 - 앱 ID `kr.ai.cw.music`, Android 10(API 29) 이상
 - GitHub Actions에서 단위 테스트 + 디버그 APK 빌드
 
-아직 없는 것: 백그라운드 재생 서비스·미디어 세션, 라이브러리 로컬
-동기화, 플레이리스트 편집, 다운로드·오프라인, 기기 연동.
+아직 없는 것: Android Auto 탐색, 회전 LP, 라이브러리 로컬 동기화,
+플레이리스트 편집, 다운로드·오프라인, 기기 연동.
 단계별 계획은 명세 문서를 따릅니다.
 
 ## 빌드

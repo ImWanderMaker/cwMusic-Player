@@ -1,38 +1,61 @@
 package kr.ai.cw.music.playback
 
+import android.content.ComponentName
 import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.Timeline
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import java.util.concurrent.Executor
 import kr.ai.cw.music.shared.model.Track
 
+/** Repeat cycle order (spec section 3.2): off -> all -> one -> off. */
+enum class RepeatMode { OFF, ALL, ONE }
+
 /**
- * Local playback (spec sections 3, 8.3), phase 2 scope.
+ * UI-side playback controller (spec sections 3, 6, 8.3), phase 3.
  *
- * Plays a queue of tracks by streaming URL with Media3 ExoPlayer and
- * exposes Compose-observable state for the mini player. Selecting a
- * track replaces the whole queue with its list and starts at that
- * track; the player advances automatically (spec section 3.2).
+ * The actual player lives in [PlaybackService] (MediaLibraryService +
+ * media session) so playback survives backgrounding and the system
+ * notification / lock screen can control it. This class connects with
+ * a [MediaController] and exposes Compose-observable state, keeping
+ * the phase 2 API (queue / currentTrack / playQueue / togglePlayPause
+ * / next / previous / stop / refreshPosition) intact.
  *
- * TODO(phase 3): MediaLibraryService + MediaSession for background
- * playback, lock-screen/Android Auto controls and audio focus
- * (spec sections 6, 8.3). Until then playback lives in the activity
- * process: it keeps playing while the app is backgrounded only as
- * long as Android does not kill the process, and there are no
- * system media controls. Gapless tuning, ReplayGain/EQ, shuffle/
- * repeat and queue editing are also later phases.
+ * Track fields ride along in [MediaMetadata] extras so the queue can
+ * be rebuilt after the activity is recreated while the service keeps
+ * playing. Stream/cover URLs carry token-auth parameters: they are
+ * handed to the player/session only, never logged or persisted.
+ *
+ * Shuffle is the player's shuffle (current track kept, following
+ * order shuffled, original order restored when turned off).
+ * TODO(phase 4): smart shuffle (spec 3.2), queue reorder/removal,
+ * Gapless tuning, ReplayGain/EQ, playback-state restore after reboot.
  */
 class PlaybackController(context: Context) {
 
-    private val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext).build()
+    private val appContext: Context = context.applicationContext
+    private var controller: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+
+    /** Commands issued before the controller connects, run on connect. */
+    private val pendingActions = mutableListOf<(MediaController) -> Unit>()
 
     var queue: List<Track> by mutableStateOf(emptyList())
         private set
-    var currentIndex: Int by mutableStateOf(-1)
+    var currentIndex: Int by mutableIntStateOf(-1)
         private set
     var isPlaying: Boolean by mutableStateOf(false)
         private set
@@ -40,82 +63,320 @@ class PlaybackController(context: Context) {
         private set
     var durationMs: Long by mutableLongStateOf(0L)
         private set
+    var shuffleEnabled: Boolean by mutableStateOf(false)
+        private set
+    var repeatMode: RepeatMode by mutableStateOf(RepeatMode.OFF)
+        private set
 
     val currentTrack: Track?
         get() = queue.getOrNull(currentIndex)
 
-    init {
-        player.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
-            }
+    private val listener = object : Player.Listener {
+        override fun onIsPlayingChanged(playing: Boolean) {
+            isPlaying = playing
+        }
 
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                currentIndex = player.currentMediaItemIndex
-                positionMs = 0L
-                refreshDuration()
-            }
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            syncFromPlayer()
+            positionMs = 0L
+        }
 
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                refreshDuration()
-            }
-        })
-    }
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            syncFromPlayer()
+        }
 
-    /**
-     * Replaces the queue with [tracks] and plays from [startIndex].
-     * [streamUrl] builds the (credential-bearing) URL per track; URLs
-     * are handed to the player only and never logged.
-     */
-    fun playQueue(tracks: List<Track>, startIndex: Int, streamUrl: (Track) -> String) {
-        if (tracks.isEmpty()) return
-        queue = tracks
-        currentIndex = startIndex.coerceIn(0, tracks.lastIndex)
-        val items = tracks.map { track -> MediaItem.fromUri(streamUrl(track)) }
-        player.setMediaItems(items, currentIndex, 0L)
-        player.prepare()
-        player.play()
-    }
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            syncFromPlayer()
+        }
 
-    fun togglePlayPause() {
-        if (player.isPlaying) player.pause() else player.play()
-    }
+        override fun onShuffleModeEnabledChanged(enabled: Boolean) {
+            shuffleEnabled = enabled
+        }
 
-    fun next() {
-        if (player.hasNextMediaItem()) player.seekToNextMediaItem()
-    }
-
-    fun previous() {
-        // Spec section 6: 3 seconds or more restarts the track.
-        if (player.currentPosition >= 3_000L || !player.hasPreviousMediaItem()) {
-            player.seekTo(0L)
-        } else {
-            player.seekToPreviousMediaItem()
+        override fun onRepeatModeChanged(mode: Int) {
+            repeatMode = mode.toRepeatMode()
         }
     }
 
+    init {
+        val token = SessionToken(
+            appContext,
+            ComponentName(appContext, PlaybackService::class.java),
+        )
+        val future = MediaController.Builder(appContext, token).buildAsync()
+        controllerFuture = future
+        val mainExecutor = Executor { command ->
+            Handler(Looper.getMainLooper()).post(command)
+        }
+        future.addListener(
+            {
+                val connected = try {
+                    future.get()
+                } catch (e: Exception) {
+                    null
+                }
+                if (connected != null) {
+                    controller = connected
+                    connected.addListener(listener)
+                    syncFromPlayer()
+                    val actions = pendingActions.toList()
+                    pendingActions.clear()
+                    actions.forEach { it(connected) }
+                }
+            },
+            mainExecutor,
+        )
+    }
+
+    private fun withController(action: (MediaController) -> Unit) {
+        val connected = controller
+        if (connected != null) {
+            action(connected)
+        } else {
+            pendingActions += action
+        }
+    }
+
+    private fun syncFromPlayer() {
+        val player = controller ?: return
+        // Do not clobber optimistic queue state while a play command
+        // issued before connecting is still being applied.
+        if (player.mediaItemCount == 0 && pendingActions.isNotEmpty()) return
+        val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
+        queue = items.map { it.toTrack() }
+        currentIndex = if (items.isEmpty()) -1 else player.currentMediaItemIndex
+        isPlaying = player.isPlaying
+        shuffleEnabled = player.shuffleModeEnabled
+        repeatMode = player.repeatMode.toRepeatMode()
+        refreshDuration()
+    }
+
+    private fun Int.toRepeatMode(): RepeatMode = when (this) {
+        Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+        Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+        else -> RepeatMode.OFF
+    }
+
+    /**
+     * Replaces the queue with [tracks] and plays from [startIndex]
+     * (spec 3.2: tapping a track replaces the queue with its whole
+     * list, earlier tracks are kept). [streamUrl] / [coverUrl] build
+     * the credential-bearing URLs per track.
+     */
+    fun playQueue(
+        tracks: List<Track>,
+        startIndex: Int,
+        streamUrl: (Track) -> String,
+        coverUrl: (Track) -> String? = { null },
+    ) {
+        if (tracks.isEmpty()) return
+        val start = startIndex.coerceIn(0, tracks.lastIndex)
+        queue = tracks
+        currentIndex = start
+        val items = tracks.map { it.toMediaItem(streamUrl(it), coverUrl(it)) }
+        withController { player ->
+            player.setMediaItems(items, start, 0L)
+            player.prepare()
+            player.play()
+        }
+    }
+
+    /** 지금 재생 (spec 3.2): replace the queue with this track only. */
+    fun playNow(
+        track: Track,
+        streamUrl: (Track) -> String,
+        coverUrl: (Track) -> String? = { null },
+    ) {
+        playQueue(listOf(track), 0, streamUrl, coverUrl)
+    }
+
+    /** 다음에 재생 (spec 3.2): insert right after the current track. */
+    fun playNext(
+        track: Track,
+        streamUrl: (Track) -> String,
+        coverUrl: (Track) -> String? = { null },
+    ) {
+        if (queue.isEmpty()) {
+            playNow(track, streamUrl, coverUrl)
+            return
+        }
+        val insertAt = (currentIndex + 1).coerceIn(0, queue.size)
+        queue = queue.toMutableList().apply { add(insertAt, track) }
+        val item = track.toMediaItem(streamUrl(track), coverUrl(track))
+        withController { player -> player.addMediaItem(insertAt, item) }
+    }
+
+    /** 마지막에 재생 (spec 3.2): append to the end of the queue. */
+    fun playLast(
+        track: Track,
+        streamUrl: (Track) -> String,
+        coverUrl: (Track) -> String? = { null },
+    ) {
+        if (queue.isEmpty()) {
+            playNow(track, streamUrl, coverUrl)
+            return
+        }
+        queue = queue + track
+        val item = track.toMediaItem(streamUrl(track), coverUrl(track))
+        withController { player -> player.addMediaItem(item) }
+    }
+
+    /** Jump to a queue position (queue screen tap). */
+    fun jumpTo(index: Int) {
+        if (index !in queue.indices) return
+        currentIndex = index
+        withController { player ->
+            player.seekTo(index, 0L)
+            player.play()
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        val target = positionMs.coerceAtLeast(0L)
+        this.positionMs = target
+        withController { player -> player.seekTo(target) }
+    }
+
+    fun togglePlayPause() {
+        withController { player ->
+            if (player.isPlaying) player.pause() else player.play()
+        }
+    }
+
+    fun next() {
+        withController { player ->
+            if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+        }
+    }
+
+    fun previous() {
+        withController { player ->
+            // Spec section 6: 3 seconds or more restarts the track.
+            if (player.currentPosition >= 3_000L || !player.hasPreviousMediaItem()) {
+                player.seekTo(0L)
+            } else {
+                player.seekToPreviousMediaItem()
+            }
+        }
+    }
+
+    /** 일반 -> 일반 셔플 toggle (spec 3.2). Smart shuffle is TODO. */
+    fun toggleShuffle() {
+        shuffleEnabled = !shuffleEnabled
+        val target = shuffleEnabled
+        withController { player -> player.shuffleModeEnabled = target }
+    }
+
+    /** 반복 끔 -> 전체 -> 한곡 -> 끔 (spec 3.2). */
+    fun cycleRepeat() {
+        repeatMode = when (repeatMode) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        }
+        val target = when (repeatMode) {
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+        }
+        withController { player -> player.repeatMode = target }
+    }
+
+    /** Reflect a favorite toggle in the local queue copy. */
+    fun updateTrackStarred(trackId: String, starred: Boolean) {
+        queue = queue.map { if (it.id == trackId) it.copy(starred = starred) else it }
+    }
+
     fun stop() {
-        player.stop()
-        player.clearMediaItems()
         queue = emptyList()
         currentIndex = -1
         isPlaying = false
         positionMs = 0L
         durationMs = 0L
+        withController { player ->
+            player.stop()
+            player.clearMediaItems()
+        }
     }
 
-    /** Called periodically by the UI while the mini player is visible. */
+    /** Called periodically by the UI while a player is visible. */
     fun refreshPosition() {
+        val player = controller ?: return
         positionMs = player.currentPosition.coerceAtLeast(0L)
         refreshDuration()
     }
 
     private fun refreshDuration() {
+        val player = controller ?: return
         val duration = player.duration
         durationMs = if (duration > 0L) duration else 0L
     }
 
     fun release() {
-        player.release()
+        controller?.removeListener(listener)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controller = null
+        controllerFuture = null
+        pendingActions.clear()
+    }
+
+    private fun Track.toMediaItem(streamUrl: String, coverUrl: String?): MediaItem {
+        val extras = Bundle().apply {
+            putString(KEY_ID, id)
+            putString(KEY_TITLE, title)
+            putString(KEY_ARTIST, artist)
+            putString(KEY_ALBUM, album)
+            putString(KEY_ALBUM_ID, albumId)
+            putLong(KEY_DURATION_SECONDS, durationSeconds ?: -1L)
+            putInt(KEY_TRACK_NUMBER, trackNumber ?: -1)
+            putString(KEY_COVER_ART_ID, coverArtId)
+            putBoolean(KEY_STARRED, starred)
+        }
+        val metadata = MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(album)
+            .apply { coverUrl?.let { setArtworkUri(Uri.parse(it)) } }
+            .setExtras(extras)
+            .build()
+        return MediaItem.Builder()
+            .setMediaId(id)
+            .setUri(streamUrl)
+            .setMediaMetadata(metadata)
+            .build()
+    }
+
+    private fun MediaItem.toTrack(): Track {
+        val metadata = mediaMetadata
+        val extras = metadata.extras
+        val duration = extras?.getLong(KEY_DURATION_SECONDS, -1L) ?: -1L
+        val number = extras?.getInt(KEY_TRACK_NUMBER, -1) ?: -1
+        return Track(
+            id = extras?.getString(KEY_ID) ?: mediaId,
+            title = extras?.getString(KEY_TITLE)
+                ?: metadata.title?.toString()
+                ?: "",
+            artist = extras?.getString(KEY_ARTIST)
+                ?: metadata.artist?.toString(),
+            album = extras?.getString(KEY_ALBUM)
+                ?: metadata.albumTitle?.toString(),
+            albumId = extras?.getString(KEY_ALBUM_ID),
+            durationSeconds = if (duration >= 0L) duration else null,
+            trackNumber = if (number >= 0) number else null,
+            coverArtId = extras?.getString(KEY_COVER_ART_ID),
+            starred = extras?.getBoolean(KEY_STARRED, false) ?: false,
+        )
+    }
+
+    private companion object {
+        const val KEY_ID = "kr.ai.cw.music.ID"
+        const val KEY_TITLE = "kr.ai.cw.music.TITLE"
+        const val KEY_ARTIST = "kr.ai.cw.music.ARTIST"
+        const val KEY_ALBUM = "kr.ai.cw.music.ALBUM"
+        const val KEY_ALBUM_ID = "kr.ai.cw.music.ALBUM_ID"
+        const val KEY_DURATION_SECONDS = "kr.ai.cw.music.DURATION_SECONDS"
+        const val KEY_TRACK_NUMBER = "kr.ai.cw.music.TRACK_NUMBER"
+        const val KEY_COVER_ART_ID = "kr.ai.cw.music.COVER_ART_ID"
+        const val KEY_STARRED = "kr.ai.cw.music.STARRED"
     }
 }

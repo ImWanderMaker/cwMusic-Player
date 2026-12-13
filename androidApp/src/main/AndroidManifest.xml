@@ -3,6 +3,11 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Background playback foreground service (spec section 6). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Android 13+ runtime permission for the media notification. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!--
       Cleartext is allowed so user-registered generic Navidrome servers on
@@ -29,8 +34,18 @@
             </intent-filter>
         </activity>
 
-        <!-- TODO(phase 3): MediaLibraryService for background playback,
-             media session, Android Auto (spec sections 6, 8.3). -->
+        <!-- Background playback: MediaLibraryService + media session
+             (spec sections 6, 8.3). Android Auto browsing callbacks
+             are a later phase; playback control works now. -->
+        <service
+            android:name=".playback.PlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.media.session.MediaButtonReceiver" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

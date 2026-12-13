@@ -1,5 +1,12 @@
 package kr.ai.cw.music.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,7 +57,9 @@ private sealed interface Detail {
 /**
  * App root: restores the last account (auto-login, spec section 2),
  * otherwise shows login. After login shows the five bottom tabs with
- * the mini player fixed above them (spec UI-02/UI-03).
+ * the mini player fixed above them (spec UI-02/UI-03). Tapping the
+ * mini player opens the full player (UI-01); system back returns
+ * from queue -> full player -> detail stack -> tabs.
  */
 @Composable
 fun AppRoot() {
@@ -67,7 +76,22 @@ fun AppRoot() {
 
     var account by remember { mutableStateOf<SavedAccount?>(accountStore.load()) }
     var tab by remember { mutableStateOf(Tab.HOME) }
-    var detail by remember { mutableStateOf<Detail?>(null) }
+    var detailStack by remember { mutableStateOf<List<Detail>>(emptyList()) }
+    var showPlayer by remember { mutableStateOf(false) }
+    var showQueue by remember { mutableStateOf(false) }
+
+    // Android 13+ media-notification permission, asked on first play.
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* Denied: playback still works, notification is hidden. */ }
+    fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     val currentAccount = account
     if (currentAccount == null) {
@@ -78,7 +102,9 @@ fun AppRoot() {
                 accountStore.save(saved)
                 account = saved
                 tab = Tab.HOME
-                detail = null
+                detailStack = emptyList()
+                showPlayer = false
+                showQueue = false
             },
         )
         return
@@ -92,10 +118,56 @@ fun AppRoot() {
         )
     }
 
+    fun streamUrl(track: Track): String =
+        client.streamUrl(session.server, session.credentials, track.id)
+
+    fun coverUrl(track: Track): String? = session.coverUrl(track.coverArtId)
+
     fun playTracks(tracks: List<Track>, startIndex: Int) {
-        playback.playQueue(tracks, startIndex) { track ->
-            client.streamUrl(session.server, session.credentials, track.id)
+        ensureNotificationPermission()
+        playback.playQueue(tracks, startIndex, ::streamUrl, ::coverUrl)
+    }
+
+    fun trackMenu(track: Track): TrackMenuActions = TrackMenuActions(
+        onPlayNow = {
+            ensureNotificationPermission()
+            playback.playNow(track, ::streamUrl, ::coverUrl)
+        },
+        onPlayNext = {
+            ensureNotificationPermission()
+            playback.playNext(track, ::streamUrl, ::coverUrl)
+        },
+        onPlayLast = {
+            ensureNotificationPermission()
+            playback.playLast(track, ::streamUrl, ::coverUrl)
+        },
+    )
+
+    BackHandler(enabled = showQueue || showPlayer || detailStack.isNotEmpty()) {
+        when {
+            showQueue -> showQueue = false
+            showPlayer -> showPlayer = false
+            detailStack.isNotEmpty() -> detailStack = detailStack.dropLast(1)
         }
+    }
+
+    if (showQueue) {
+        QueueScreen(
+            session = session,
+            playback = playback,
+            onBack = { showQueue = false },
+            onTrackMenu = ::trackMenu,
+        )
+        return
+    }
+    if (showPlayer) {
+        FullPlayerScreen(
+            session = session,
+            playback = playback,
+            onBack = { showPlayer = false },
+            onOpenQueue = { showQueue = true },
+        )
+        return
     }
 
     Scaffold(
@@ -127,7 +199,7 @@ fun AppRoot() {
                         playback.stop()
                         accountStore.clear()
                         account = null
-                        detail = null
+                        detailStack = emptyList()
                     },
                 ) {
                     Text("로그아웃")
@@ -136,17 +208,21 @@ fun AppRoot() {
         },
         bottomBar = {
             Column {
-                MiniPlayer(playback = playback)
+                MiniPlayer(
+                    session = session,
+                    playback = playback,
+                    onOpenPlayer = { showPlayer = true },
+                )
                 NavigationBar {
                     Tab.entries.forEach { item ->
                         NavigationBarItem(
-                            selected = tab == item && detail == null,
+                            selected = tab == item && detailStack.isEmpty(),
                             onClick = {
                                 tab = item
-                                detail = null
+                                detailStack = emptyList()
                             },
-                            // TODO(phase 3): proper icons; text labels keep
-                            // phase 2 free of a new icon dependency.
+                            // TODO(phase 4): proper icons; text labels
+                            // keep us free of a new icon dependency.
                             icon = { Text(item.label) },
                             label = { Text(item.label) },
                         )
@@ -160,36 +236,50 @@ fun AppRoot() {
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            when (val currentDetail = detail) {
+            when (val detail = detailStack.lastOrNull()) {
                 is Detail.AlbumDetail -> AlbumDetailScreen(
                     session = session,
-                    album = currentDetail.album,
+                    album = detail.album,
                     currentTrackId = playback.currentTrack?.id,
-                    onBack = { detail = null },
+                    onBack = { detailStack = detailStack.dropLast(1) },
                     onPlayTracks = ::playTracks,
+                    onTrackMenu = ::trackMenu,
                 )
                 is Detail.ArtistDetail -> ArtistDetailScreen(
                     session = session,
-                    artist = currentDetail.artist,
-                    onBack = { detail = null },
-                    onAlbumClick = { album -> detail = Detail.AlbumDetail(album) },
+                    artist = detail.artist,
+                    onBack = { detailStack = detailStack.dropLast(1) },
+                    onAlbumClick = { album ->
+                        detailStack = detailStack + Detail.AlbumDetail(album)
+                    },
                 )
                 null -> when (tab) {
                     Tab.HOME -> HomeScreen(
                         session = session,
-                        onAlbumClick = { album -> detail = Detail.AlbumDetail(album) },
+                        onAlbumClick = { album ->
+                            detailStack = listOf(Detail.AlbumDetail(album))
+                        },
                     )
                     Tab.SEARCH -> SearchScreen(
                         session = session,
                         currentTrackId = playback.currentTrack?.id,
-                        onArtistClick = { artist -> detail = Detail.ArtistDetail(artist) },
-                        onAlbumClick = { album -> detail = Detail.AlbumDetail(album) },
+                        onArtistClick = { artist ->
+                            detailStack = listOf(Detail.ArtistDetail(artist))
+                        },
+                        onAlbumClick = { album ->
+                            detailStack = listOf(Detail.AlbumDetail(album))
+                        },
                         onPlayTracks = ::playTracks,
+                        onTrackMenu = ::trackMenu,
                     )
                     Tab.LIBRARY -> LibraryScreen(
                         session = session,
-                        onArtistClick = { artist -> detail = Detail.ArtistDetail(artist) },
-                        onAlbumClick = { album -> detail = Detail.AlbumDetail(album) },
+                        onArtistClick = { artist ->
+                            detailStack = listOf(Detail.ArtistDetail(artist))
+                        },
+                        onAlbumClick = { album ->
+                            detailStack = listOf(Detail.AlbumDetail(album))
+                        },
                     )
                     Tab.PLAYLISTS -> EmptyTabScreen(
                         title = "플레이리스트",
@@ -206,11 +296,16 @@ fun AppRoot() {
 }
 
 /**
- * Mini player fixed above the tab bar (spec UI-03): title, artist,
- * play/pause and progress. No heart/download buttons here (spec 7).
+ * Mini player fixed above the tab bar (spec UI-03): cover, title,
+ * artist, play/pause and progress. Tapping opens the full player.
+ * No heart/download buttons here (spec 7).
  */
 @Composable
-private fun MiniPlayer(playback: PlaybackController) {
+private fun MiniPlayer(
+    session: Session,
+    playback: PlaybackController,
+    onOpenPlayer: () -> Unit,
+) {
     val track = playback.currentTrack ?: return
 
     LaunchedEffect(track.id, playback.isPlaying) {
@@ -223,10 +318,19 @@ private fun MiniPlayer(playback: PlaybackController) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onOpenPlayer)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
+            CoverImage(
+                coverUrl = session.coverUrl(track.coverArtId),
+                label = track.album ?: track.title,
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp),
+            ) {
                 Text(
                     text = track.title,
                     style = MaterialTheme.typography.titleSmall,
@@ -256,7 +360,9 @@ private fun MiniPlayer(playback: PlaybackController) {
         }
         LinearProgressIndicator(
             progress = { fraction },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
         )
     }
 }

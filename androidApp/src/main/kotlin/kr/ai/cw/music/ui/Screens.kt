@@ -41,7 +41,11 @@ class Session(
     val server: MusicServer,
     val credentials: Credentials,
     val client: NavidromeClient,
-)
+) {
+    /** Token-bearing cover URL for the image loader; never logged. */
+    fun coverUrl(coverArtId: String?, sizePx: Int = 300): String? =
+        coverArtId?.let { client.coverArtUrl(server, credentials, it, sizePx) }
+}
 
 private sealed interface LoadState<out T> {
     data object Loading : LoadState<Nothing>
@@ -118,10 +122,10 @@ fun HomeScreen(
                 MessageBox("표시할 앨범이 없습니다.")
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    homeSection("최근 추가", data.newest, onAlbumClick)
-                    homeSection("최근 재생", data.recent, onAlbumClick)
-                    homeSection("최다 재생", data.frequent, onAlbumClick)
-                    homeSection("랜덤 추천", data.random, onAlbumClick)
+                    homeSection(session, "최근 추가", data.newest, onAlbumClick)
+                    homeSection(session, "최근 재생", data.recent, onAlbumClick)
+                    homeSection(session, "최다 재생", data.frequent, onAlbumClick)
+                    homeSection(session, "랜덤 추천", data.random, onAlbumClick)
                 }
             }
         }
@@ -129,6 +133,7 @@ fun HomeScreen(
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(
+    session: Session,
     title: String,
     albums: List<Album>,
     onAlbumClick: (Album) -> Unit,
@@ -136,7 +141,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(
     if (albums.isEmpty()) return
     item(key = "title-$title") { SectionTitle(title) }
     items(albums, key = { "$title-${it.id}" }) { album ->
-        AlbumRow(album = album, onClick = { onAlbumClick(album) })
+        AlbumRow(album = album, coverUrl = session.coverUrl(album.coverArtId), onClick = { onAlbumClick(album) })
     }
 }
 
@@ -165,7 +170,7 @@ fun LibraryScreen(
         }
     }
     LaunchedEffect(session) {
-        // TODO(phase 3): paging / local library index; first page only.
+        // TODO(phase 4): paging / local library index; first page only.
         albumsState = when (
             val result = session.client.getAlbumList(
                 session.server, session.credentials,
@@ -199,7 +204,7 @@ fun LibraryScreen(
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(current.value, key = { it.id }) { artist ->
-                                ArtistRow(artist = artist, onClick = { onArtistClick(artist) })
+                                ArtistRow(artist = artist, coverUrl = session.coverUrl(artist.coverArtId), onClick = { onArtistClick(artist) })
                             }
                         }
                     }
@@ -215,7 +220,7 @@ fun LibraryScreen(
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(current.value, key = { it.id }) { album ->
-                                AlbumRow(album = album, onClick = { onAlbumClick(album) })
+                                AlbumRow(album = album, coverUrl = session.coverUrl(album.coverArtId), onClick = { onAlbumClick(album) })
                             }
                         }
                     }
@@ -237,6 +242,7 @@ fun SearchScreen(
     onArtistClick: (Artist) -> Unit,
     onAlbumClick: (Album) -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
+    onTrackMenu: (Track) -> TrackMenuActions,
 ) {
     var query by remember { mutableStateOf("") }
     var state by remember { mutableStateOf<LoadState<SearchResults>?>(null) }
@@ -283,13 +289,13 @@ fun SearchScreen(
                         if (results.artists.isNotEmpty()) {
                             item(key = "search-artists") { SectionTitle("아티스트") }
                             items(results.artists, key = { "artist-${it.id}" }) { artist ->
-                                ArtistRow(artist = artist, onClick = { onArtistClick(artist) })
+                                ArtistRow(artist = artist, coverUrl = session.coverUrl(artist.coverArtId), onClick = { onArtistClick(artist) })
                             }
                         }
                         if (results.albums.isNotEmpty()) {
                             item(key = "search-albums") { SectionTitle("앨범") }
                             items(results.albums, key = { "album-${it.id}" }) { album ->
-                                AlbumRow(album = album, onClick = { onAlbumClick(album) })
+                                AlbumRow(album = album, coverUrl = session.coverUrl(album.coverArtId), onClick = { onAlbumClick(album) })
                             }
                         }
                         if (results.tracks.isNotEmpty()) {
@@ -298,7 +304,9 @@ fun SearchScreen(
                                 TrackRow(
                                     track = track,
                                     isCurrent = track.id == currentTrackId,
+                                    coverUrl = session.coverUrl(track.coverArtId),
                                     onClick = { onPlayTracks(results.tracks, index) },
+                                    menuActions = onTrackMenu(track),
                                 )
                             }
                         }
@@ -316,6 +324,7 @@ fun AlbumDetailScreen(
     currentTrackId: String?,
     onBack: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
+    onTrackMenu: (Track) -> TrackMenuActions,
 ) {
     var state by remember(session, album.id) {
         mutableStateOf<LoadState<AlbumDetail>>(LoadState.Loading)
@@ -355,7 +364,9 @@ fun AlbumDetailScreen(
                             TrackRow(
                                 track = track,
                                 isCurrent = track.id == currentTrackId,
+                                coverUrl = session.coverUrl(track.coverArtId),
                                 onClick = { onPlayTracks(detail.tracks, index) },
+                                menuActions = onTrackMenu(track),
                                 onToggleStar = {
                                     scope.launch {
                                         val target = !track.starred
@@ -418,7 +429,7 @@ fun ArtistDetailScreen(
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         items(current.value.albums, key = { it.id }) { album ->
-                            AlbumRow(album = album, onClick = { onAlbumClick(album) })
+                            AlbumRow(album = album, coverUrl = session.coverUrl(album.coverArtId), onClick = { onAlbumClick(album) })
                         }
                     }
                 }

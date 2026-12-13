@@ -1,5 +1,6 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,13 +10,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import kr.ai.cw.music.shared.model.Album
 import kr.ai.cw.music.shared.model.Artist
 import kr.ai.cw.music.shared.model.Track
@@ -26,6 +36,9 @@ fun formatDuration(durationSeconds: Long?): String {
     val seconds = durationSeconds % 60
     return "%d:%02d".format(minutes, seconds)
 }
+
+fun formatPosition(positionMs: Long): String =
+    formatDuration((positionMs.coerceAtLeast(0L)) / 1000L).ifEmpty { "0:00" }
 
 @Composable
 fun LoadingBox() {
@@ -56,11 +69,41 @@ fun SectionTitle(title: String) {
 }
 
 /**
- * Album row. Cover art loading (Coil) is a later phase; a placeholder
- * box keeps the layout stable until then.
+ * Cover art (Coil 3). [coverUrl] carries token-auth parameters and is
+ * only handed to the image loader. Null or load failure keeps the
+ * placeholder box so layout stays stable.
  */
 @Composable
-fun AlbumRow(album: Album, onClick: () -> Unit) {
+fun CoverImage(
+    coverUrl: String?,
+    label: String,
+    size: Dp = 48.dp,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label.trim().take(1).ifEmpty { "♪" },
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        if (coverUrl != null) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+fun AlbumRow(album: Album, coverUrl: String?, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -68,7 +111,7 @@ fun AlbumRow(album: Album, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CoverPlaceholder(label = album.name)
+        CoverImage(coverUrl = coverUrl, label = album.name)
         Column(modifier = Modifier.padding(start = 12.dp)) {
             Text(
                 text = album.name,
@@ -94,7 +137,7 @@ fun AlbumRow(album: Album, onClick: () -> Unit) {
 }
 
 @Composable
-fun ArtistRow(artist: Artist, onClick: () -> Unit) {
+fun ArtistRow(artist: Artist, coverUrl: String?, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -102,7 +145,7 @@ fun ArtistRow(artist: Artist, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CoverPlaceholder(label = artist.name)
+        CoverImage(coverUrl = coverUrl, label = artist.name)
         Column(modifier = Modifier.padding(start = 12.dp)) {
             Text(
                 text = artist.name,
@@ -120,16 +163,27 @@ fun ArtistRow(artist: Artist, onClick: () -> Unit) {
     }
 }
 
+/** Queue actions from the track overflow menu (spec 3.2, UI-11 subset). */
+class TrackMenuActions(
+    val onPlayNow: () -> Unit,
+    val onPlayNext: () -> Unit,
+    val onPlayLast: () -> Unit,
+)
+
 /**
  * Track row (spec UI-05 shape: title + duration, artist · album).
- * [onToggleStar] null hides the heart.
+ * [onToggleStar] null hides the heart; [menuActions] null hides ⋮.
+ * TODO(phase 4): full UI-11 bottom panel (playlist add, rating,
+ * download, artist/album jump, share, details).
  */
 @Composable
 fun TrackRow(
     track: Track,
     isCurrent: Boolean,
+    coverUrl: String? = null,
     onClick: () -> Unit,
     onToggleStar: (() -> Unit)? = null,
+    menuActions: TrackMenuActions? = null,
 ) {
     Row(
         modifier = Modifier
@@ -138,7 +192,12 @@ fun TrackRow(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        CoverImage(coverUrl = coverUrl, label = track.album ?: track.title)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = track.title,
@@ -185,19 +244,44 @@ fun TrackRow(
                     .padding(8.dp),
             )
         }
-    }
-}
-
-@Composable
-fun CoverPlaceholder(label: String) {
-    Box(
-        modifier = Modifier.size(48.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label.trim().take(1).ifEmpty { "♪" },
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
-        )
+        if (menuActions != null) {
+            var expanded by remember { mutableStateOf(false) }
+            Box {
+                Text(
+                    text = "⋮",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clickable { expanded = true }
+                        .padding(8.dp),
+                )
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("지금 재생") },
+                        onClick = {
+                            expanded = false
+                            menuActions.onPlayNow()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("다음에 재생") },
+                        onClick = {
+                            expanded = false
+                            menuActions.onPlayNext()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("마지막에 재생") },
+                        onClick = {
+                            expanded = false
+                            menuActions.onPlayLast()
+                        },
+                    )
+                }
+            }
+        }
     }
 }

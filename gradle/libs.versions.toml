@@ -9,6 +9,11 @@ ktor = "3.0.3"
 kotlinxSerialization = "1.7.3"
 coroutines = "1.9.0"
 junit = "4.13.2"
+# Coil 3.0.4 is built against kotlin-stdlib 2.0.21 (same as this
+# project) and predates the Compose BOM 2024.12 line, so it is the
+# conservative stable pick. Coil 3 splits networking out: the
+# coil-network-okhttp artifact is required for http(s) images.
+coil = "3.0.4"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
@@ -26,6 +31,8 @@ kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-c
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 junit = { module = "junit:junit", version.ref = "junit" }
+coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
+coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
