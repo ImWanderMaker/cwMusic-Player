@@ -307,7 +307,7 @@ class PlaybackController(context: Context) {
 
 
     /** Sets playback speed, clamped to the spec range 0.5-2x. */
-    fun setPlaybackSpeed(speed: Float) {
+    fun applyPlaybackSpeed(speed: Float) {
         val target = speed.coerceIn(0.5f, 2f)
         playbackSpeed = target
         withController { player -> player.setPlaybackSpeed(target) }

@@ -313,7 +313,7 @@ private fun PlaybackExtrasRow(playback: PlaybackController) {
                         .forEach { speed ->
                             TextButton(
                                 onClick = {
-                                    playback.setPlaybackSpeed(speed)
+                                    playback.applyPlaybackSpeed(speed)
                                     showSpeedDialog = false
                                 },
                             ) {
