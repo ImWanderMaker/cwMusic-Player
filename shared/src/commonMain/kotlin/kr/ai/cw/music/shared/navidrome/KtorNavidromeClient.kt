@@ -6,14 +6,26 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.parameters
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kr.ai.cw.music.shared.model.Album
+import kr.ai.cw.music.shared.model.AlbumDetail
+import kr.ai.cw.music.shared.model.AlbumListType
+import kr.ai.cw.music.shared.model.Artist
+import kr.ai.cw.music.shared.model.ArtistDetail
 import kr.ai.cw.music.shared.model.Credentials
 import kr.ai.cw.music.shared.model.MusicServer
+import kr.ai.cw.music.shared.model.SearchResults
 import kr.ai.cw.music.shared.model.ServerInfo
+import kr.ai.cw.music.shared.model.Starred
+import kr.ai.cw.music.shared.model.Track
 
 /** MD5 hex digest, needed for Subsonic token authentication. */
 internal expect fun md5Hex(input: String): String
@@ -39,8 +51,63 @@ internal fun authParameters(credentials: Credentials, salt: String): Map<String,
         "f" to "json",
     )
 
-/** Parses a Subsonic `ping` response body. Pure function, unit-tested. */
-internal fun parsePingResponse(body: String): NavidromeResult<ServerInfo> {
+/** Percent-encodes one query value (UTF-8, RFC 3986 unreserved kept). */
+internal fun urlEncode(value: String): String {
+    val hex = "0123456789ABCDEF"
+    val out = StringBuilder()
+    for (byte in value.encodeToByteArray()) {
+        val b = byte.toInt() and 0xFF
+        val c = b.toChar()
+        if (c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' ||
+            c == '-' || c == '_' || c == '.' || c == '~'
+        ) {
+            out.append(c)
+        } else {
+            out.append('%').append(hex[b shr 4]).append(hex[b and 0xF])
+        }
+    }
+    return out.toString()
+}
+
+internal fun buildStreamUrl(
+    server: MusicServer,
+    credentials: Credentials,
+    trackId: String,
+    maxBitRateKbps: Int?,
+    salt: String,
+): String {
+    val params = linkedMapOf<String, String>()
+    params["id"] = trackId
+    if (maxBitRateKbps == null) {
+        params["format"] = "raw"
+    } else {
+        params["maxBitRate"] = maxBitRateKbps.toString()
+    }
+    params.putAll(authParameters(credentials, salt))
+    val query = params.entries.joinToString("&") { (k, v) -> "$k=${urlEncode(v)}" }
+    return "${server.baseUrl.trimEnd('/')}/rest/stream.view?$query"
+}
+
+internal fun buildCoverArtUrl(
+    server: MusicServer,
+    credentials: Credentials,
+    coverArtId: String,
+    sizePx: Int,
+    salt: String,
+): String {
+    val params = linkedMapOf<String, String>()
+    params["id"] = coverArtId
+    params["size"] = sizePx.toString()
+    params.putAll(authParameters(credentials, salt))
+    val query = params.entries.joinToString("&") { (k, v) -> "$k=${urlEncode(v)}" }
+    return "${server.baseUrl.trimEnd('/')}/rest/getCoverArt.view?$query"
+}
+
+/**
+ * Parses the Subsonic envelope. On success returns the inner
+ * `subsonic-response` object; on failure a [NavidromeResult.Failure].
+ */
+internal fun parseEnvelope(body: String): NavidromeResult<JsonObject> {
     val root = try {
         Json.parseToJsonElement(body).jsonObject
     } catch (e: Exception) {
@@ -48,16 +115,8 @@ internal fun parsePingResponse(body: String): NavidromeResult<ServerInfo> {
     }
     val response = root["subsonic-response"]?.jsonObject
         ?: return NavidromeResult.Failure("서버 응답 형식이 올바르지 않습니다.")
-
     return when (response["status"]?.jsonPrimitive?.contentOrNull) {
-        "ok" -> NavidromeResult.Success(
-            ServerInfo(
-                subsonicVersion = response["version"]?.jsonPrimitive?.contentOrNull,
-                serverType = response["type"]?.jsonPrimitive?.contentOrNull,
-                serverVersion = response["serverVersion"]?.jsonPrimitive?.contentOrNull,
-                openSubsonic = response["openSubsonic"]?.jsonPrimitive?.booleanOrNull ?: false,
-            ),
-        )
+        "ok" -> NavidromeResult.Success(response)
         "failed" -> {
             val error = response["error"]?.jsonObject
             NavidromeResult.Failure(
@@ -70,25 +129,223 @@ internal fun parsePingResponse(body: String): NavidromeResult<ServerInfo> {
     }
 }
 
+/** Parses a Subsonic `ping` response body. Pure function, unit-tested. */
+internal fun parsePingResponse(body: String): NavidromeResult<ServerInfo> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> {
+            val response = envelope.value
+            NavidromeResult.Success(
+                ServerInfo(
+                    subsonicVersion = response["version"]?.jsonPrimitive?.contentOrNull,
+                    serverType = response["type"]?.jsonPrimitive?.contentOrNull,
+                    serverVersion = response["serverVersion"]?.jsonPrimitive?.contentOrNull,
+                    openSubsonic = response["openSubsonic"]?.jsonPrimitive?.booleanOrNull ?: false,
+                ),
+            )
+        }
+    }
+
+private fun JsonObject.str(key: String): String? =
+    this[key]?.jsonPrimitive?.contentOrNull
+
+private fun JsonObject.int(key: String): Int? =
+    this[key]?.jsonPrimitive?.intOrNull
+
+private fun JsonObject.long(key: String): Long? =
+    this[key]?.jsonPrimitive?.longOrNull
+        ?: this[key]?.jsonPrimitive?.intOrNull?.toLong()
+
+private fun JsonObject.array(key: String): JsonArray? =
+    try {
+        this[key]?.jsonArray
+    } catch (e: Exception) {
+        null
+    }
+
+private fun JsonArray.objects(): List<JsonObject> =
+    mapNotNull { element ->
+        try {
+            element.jsonObject
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+internal fun parseArtist(obj: JsonObject): Artist? {
+    val id = obj.str("id") ?: return null
+    val name = obj.str("name") ?: return null
+    return Artist(
+        id = id,
+        name = name,
+        albumCount = obj.int("albumCount"),
+        coverArtId = obj.str("coverArt"),
+    )
+}
+
+internal fun parseAlbum(obj: JsonObject): Album? {
+    val id = obj.str("id") ?: return null
+    val name = obj.str("name") ?: obj.str("title") ?: return null
+    return Album(
+        id = id,
+        name = name,
+        artist = obj.str("artist"),
+        artistId = obj.str("artistId"),
+        year = obj.int("year"),
+        songCount = obj.int("songCount"),
+        durationSeconds = obj.long("duration"),
+        coverArtId = obj.str("coverArt"),
+    )
+}
+
+internal fun parseTrack(obj: JsonObject): Track? {
+    val id = obj.str("id") ?: return null
+    val title = obj.str("title") ?: return null
+    return Track(
+        id = id,
+        title = title,
+        artist = obj.str("artist"),
+        album = obj.str("album"),
+        albumId = obj.str("albumId"),
+        durationSeconds = obj.long("duration"),
+        trackNumber = obj.int("track"),
+        suffix = obj.str("suffix"),
+        bitRateKbps = obj.int("bitRate"),
+        coverArtId = obj.str("coverArt"),
+        // Subsonic reports `starred` as a timestamp when starred.
+        starred = obj["starred"] != null,
+        rating = obj.int("userRating"),
+    )
+}
+
+internal fun parseAlbumListResponse(body: String): NavidromeResult<List<Album>> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> NavidromeResult.Success(
+            envelope.value["albumList2"]?.jsonObject?.array("album")
+                ?.objects()?.mapNotNull(::parseAlbum) ?: emptyList(),
+        )
+    }
+
+internal fun parseArtistsResponse(body: String): NavidromeResult<List<Artist>> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> {
+            val indexes = envelope.value["artists"]?.jsonObject?.array("index")
+                ?.objects() ?: emptyList()
+            NavidromeResult.Success(
+                indexes.flatMap { index ->
+                    index.array("artist")?.objects()?.mapNotNull(::parseArtist)
+                        ?: emptyList()
+                },
+            )
+        }
+    }
+
+internal fun parseArtistDetailResponse(body: String): NavidromeResult<ArtistDetail> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> {
+            val obj = envelope.value["artist"]?.jsonObject
+            val artist = obj?.let(::parseArtist)
+            if (obj == null || artist == null) {
+                NavidromeResult.Failure("서버 응답 형식이 올바르지 않습니다.")
+            } else {
+                NavidromeResult.Success(
+                    ArtistDetail(
+                        artist = artist,
+                        albums = obj.array("album")?.objects()
+                            ?.mapNotNull(::parseAlbum) ?: emptyList(),
+                    ),
+                )
+            }
+        }
+    }
+
+internal fun parseAlbumDetailResponse(body: String): NavidromeResult<AlbumDetail> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> {
+            val obj = envelope.value["album"]?.jsonObject
+            val album = obj?.let(::parseAlbum)
+            if (obj == null || album == null) {
+                NavidromeResult.Failure("서버 응답 형식이 올바르지 않습니다.")
+            } else {
+                NavidromeResult.Success(
+                    AlbumDetail(
+                        album = album,
+                        tracks = obj.array("song")?.objects()
+                            ?.mapNotNull(::parseTrack) ?: emptyList(),
+                    ),
+                )
+            }
+        }
+    }
+
+internal fun parseSearchResponse(body: String): NavidromeResult<SearchResults> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> {
+            val result = envelope.value["searchResult3"]?.jsonObject
+            NavidromeResult.Success(
+                SearchResults(
+                    artists = result?.array("artist")?.objects()
+                        ?.mapNotNull(::parseArtist) ?: emptyList(),
+                    albums = result?.array("album")?.objects()
+                        ?.mapNotNull(::parseAlbum) ?: emptyList(),
+                    tracks = result?.array("song")?.objects()
+                        ?.mapNotNull(::parseTrack) ?: emptyList(),
+                ),
+            )
+        }
+    }
+
+internal fun parseStarredResponse(body: String): NavidromeResult<Starred> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> {
+            val result = envelope.value["starred2"]?.jsonObject
+            NavidromeResult.Success(
+                Starred(
+                    artists = result?.array("artist")?.objects()
+                        ?.mapNotNull(::parseArtist) ?: emptyList(),
+                    albums = result?.array("album")?.objects()
+                        ?.mapNotNull(::parseAlbum) ?: emptyList(),
+                    tracks = result?.array("song")?.objects()
+                        ?.mapNotNull(::parseTrack) ?: emptyList(),
+                ),
+            )
+        }
+    }
+
+internal fun parseOkResponse(body: String): NavidromeResult<Unit> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> NavidromeResult.Success(Unit)
+    }
+
 class KtorNavidromeClient(
     private val httpClient: HttpClient,
 ) : NavidromeClient {
 
-    override suspend fun ping(
+    private suspend fun request(
         server: MusicServer,
         credentials: Credentials,
-    ): NavidromeResult<ServerInfo> {
-        val url = "${server.baseUrl.trimEnd('/')}/rest/ping.view"
+        method: String,
+        extra: Map<String, String> = emptyMap(),
+    ): NavidromeResult<String> {
+        val url = "${server.baseUrl.trimEnd('/')}/rest/$method.view"
         return try {
             val response = httpClient.submitForm(
                 url = url,
                 formParameters = parameters {
+                    extra.forEach { (key, value) -> append(key, value) }
                     authParameters(credentials, randomSalt()).forEach { (key, value) ->
                         append(key, value)
                     }
                 },
             )
-            parsePingResponse(response.bodyAsText())
+            NavidromeResult.Success(response.bodyAsText())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -97,6 +354,115 @@ class KtorNavidromeClient(
             NavidromeResult.Failure("서버에 연결할 수 없습니다. 주소와 네트워크를 확인해 주세요.")
         }
     }
+
+    private suspend fun <T> call(
+        server: MusicServer,
+        credentials: Credentials,
+        method: String,
+        extra: Map<String, String> = emptyMap(),
+        parse: (String) -> NavidromeResult<T>,
+    ): NavidromeResult<T> =
+        when (val body = request(server, credentials, method, extra)) {
+            is NavidromeResult.Failure -> body
+            is NavidromeResult.Success -> parse(body.value)
+        }
+
+    override suspend fun ping(
+        server: MusicServer,
+        credentials: Credentials,
+    ): NavidromeResult<ServerInfo> =
+        call(server, credentials, "ping", parse = ::parsePingResponse)
+
+    override suspend fun getAlbumList(
+        server: MusicServer,
+        credentials: Credentials,
+        type: AlbumListType,
+        size: Int,
+        offset: Int,
+    ): NavidromeResult<List<Album>> = call(
+        server, credentials, "getAlbumList2",
+        extra = mapOf(
+            "type" to type.apiValue,
+            "size" to size.toString(),
+            "offset" to offset.toString(),
+        ),
+        parse = ::parseAlbumListResponse,
+    )
+
+    override suspend fun getArtists(
+        server: MusicServer,
+        credentials: Credentials,
+    ): NavidromeResult<List<Artist>> =
+        call(server, credentials, "getArtists", parse = ::parseArtistsResponse)
+
+    override suspend fun getArtist(
+        server: MusicServer,
+        credentials: Credentials,
+        artistId: String,
+    ): NavidromeResult<ArtistDetail> = call(
+        server, credentials, "getArtist",
+        extra = mapOf("id" to artistId),
+        parse = ::parseArtistDetailResponse,
+    )
+
+    override suspend fun getAlbum(
+        server: MusicServer,
+        credentials: Credentials,
+        albumId: String,
+    ): NavidromeResult<AlbumDetail> = call(
+        server, credentials, "getAlbum",
+        extra = mapOf("id" to albumId),
+        parse = ::parseAlbumDetailResponse,
+    )
+
+    override suspend fun search(
+        server: MusicServer,
+        credentials: Credentials,
+        query: String,
+        artistCount: Int,
+        albumCount: Int,
+        songCount: Int,
+    ): NavidromeResult<SearchResults> = call(
+        server, credentials, "search3",
+        extra = mapOf(
+            "query" to query,
+            "artistCount" to artistCount.toString(),
+            "albumCount" to albumCount.toString(),
+            "songCount" to songCount.toString(),
+        ),
+        parse = ::parseSearchResponse,
+    )
+
+    override suspend fun getStarred(
+        server: MusicServer,
+        credentials: Credentials,
+    ): NavidromeResult<Starred> =
+        call(server, credentials, "getStarred2", parse = ::parseStarredResponse)
+
+    override suspend fun setTrackStarred(
+        server: MusicServer,
+        credentials: Credentials,
+        trackId: String,
+        starred: Boolean,
+    ): NavidromeResult<Unit> = call(
+        server, credentials, if (starred) "star" else "unstar",
+        extra = mapOf("id" to trackId),
+        parse = ::parseOkResponse,
+    )
+
+    override fun streamUrl(
+        server: MusicServer,
+        credentials: Credentials,
+        trackId: String,
+        maxBitRateKbps: Int?,
+    ): String = buildStreamUrl(server, credentials, trackId, maxBitRateKbps, randomSalt())
+
+    override fun coverArtUrl(
+        server: MusicServer,
+        credentials: Credentials,
+        coverArtId: String,
+        sizePx: Int,
+    ): String = buildCoverArtUrl(server, credentials, coverArtId, sizePx, randomSalt())
 
     override fun close() {
         httpClient.close()

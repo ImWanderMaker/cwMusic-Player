@@ -1,0 +1,437 @@
+package kr.ai.cw.music.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kr.ai.cw.music.shared.model.Album
+import kr.ai.cw.music.shared.model.AlbumDetail
+import kr.ai.cw.music.shared.model.AlbumListType
+import kr.ai.cw.music.shared.model.Artist
+import kr.ai.cw.music.shared.model.ArtistDetail
+import kr.ai.cw.music.shared.model.Credentials
+import kr.ai.cw.music.shared.model.MusicServer
+import kr.ai.cw.music.shared.model.SearchResults
+import kr.ai.cw.music.shared.model.Track
+import kr.ai.cw.music.shared.navidrome.NavidromeClient
+import kr.ai.cw.music.shared.navidrome.NavidromeResult
+
+/** Logged-in session passed to library screens. */
+class Session(
+    val server: MusicServer,
+    val credentials: Credentials,
+    val client: NavidromeClient,
+)
+
+private sealed interface LoadState<out T> {
+    data object Loading : LoadState<Nothing>
+    data class Ready<T>(val value: T) : LoadState<T>
+    data class Failed(val message: String) : LoadState<Nothing>
+}
+
+private class HomeData(
+    val newest: List<Album>,
+    val recent: List<Album>,
+    val frequent: List<Album>,
+    val random: List<Album>,
+)
+
+/**
+ * Home sections (spec section 7, phase 2 subset): recently added,
+ * recently played, most played and random albums. Section
+ * show/hide/reorder and pull-to-refresh are later phases.
+ */
+@Composable
+fun HomeScreen(
+    session: Session,
+    onAlbumClick: (Album) -> Unit,
+) {
+    var state by remember(session) { mutableStateOf<LoadState<HomeData>>(LoadState.Loading) }
+
+    LaunchedEffect(session) {
+        state = LoadState.Loading
+        state = try {
+            coroutineScope {
+                val newest = async {
+                    session.client.getAlbumList(session.server, session.credentials, AlbumListType.NEWEST, size = 20)
+                }
+                val recent = async {
+                    session.client.getAlbumList(session.server, session.credentials, AlbumListType.RECENT, size = 20)
+                }
+                val frequent = async {
+                    session.client.getAlbumList(session.server, session.credentials, AlbumListType.FREQUENT, size = 20)
+                }
+                val random = async {
+                    session.client.getAlbumList(session.server, session.credentials, AlbumListType.RANDOM, size = 20)
+                }
+                val results = listOf(newest.await(), recent.await(), frequent.await(), random.await())
+                val failure = results.filterIsInstance<NavidromeResult.Failure>().firstOrNull()
+                if (failure != null && results.all { it is NavidromeResult.Failure }) {
+                    LoadState.Failed(failure.message)
+                } else {
+                    fun albums(result: NavidromeResult<List<Album>>): List<Album> =
+                        (result as? NavidromeResult.Success)?.value ?: emptyList()
+                    LoadState.Ready(
+                        HomeData(
+                            newest = albums(results[0]),
+                            recent = albums(results[1]),
+                            frequent = albums(results[2]),
+                            random = albums(results[3]),
+                        ),
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            LoadState.Failed("홈을 불러오지 못했습니다.")
+        }
+    }
+
+    when (val current = state) {
+        is LoadState.Loading -> LoadingBox()
+        is LoadState.Failed -> MessageBox(current.message)
+        is LoadState.Ready -> {
+            val data = current.value
+            if (data.newest.isEmpty() && data.recent.isEmpty() &&
+                data.frequent.isEmpty() && data.random.isEmpty()
+            ) {
+                MessageBox("표시할 앨범이 없습니다.")
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    homeSection("최근 추가", data.newest, onAlbumClick)
+                    homeSection("최근 재생", data.recent, onAlbumClick)
+                    homeSection("최다 재생", data.frequent, onAlbumClick)
+                    homeSection("랜덤 추천", data.random, onAlbumClick)
+                }
+            }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(
+    title: String,
+    albums: List<Album>,
+    onAlbumClick: (Album) -> Unit,
+) {
+    if (albums.isEmpty()) return
+    item(key = "title-$title") { SectionTitle(title) }
+    items(albums, key = { "$title-${it.id}" }) { album ->
+        AlbumRow(album = album, onClick = { onAlbumClick(album) })
+    }
+}
+
+/**
+ * Library tab (spec section 7, phase 2 subset): artists and albums.
+ * The full nine categories, sorting and local index are later phases.
+ */
+@Composable
+fun LibraryScreen(
+    session: Session,
+    onArtistClick: (Artist) -> Unit,
+    onAlbumClick: (Album) -> Unit,
+) {
+    var showArtists by remember { mutableStateOf(true) }
+    var artistsState by remember(session) {
+        mutableStateOf<LoadState<List<Artist>>>(LoadState.Loading)
+    }
+    var albumsState by remember(session) {
+        mutableStateOf<LoadState<List<Album>>>(LoadState.Loading)
+    }
+
+    LaunchedEffect(session) {
+        artistsState = when (val result = session.client.getArtists(session.server, session.credentials)) {
+            is NavidromeResult.Success -> LoadState.Ready(result.value)
+            is NavidromeResult.Failure -> LoadState.Failed(result.message)
+        }
+    }
+    LaunchedEffect(session) {
+        // TODO(phase 3): paging / local library index; first page only.
+        albumsState = when (
+            val result = session.client.getAlbumList(
+                session.server, session.credentials,
+                AlbumListType.ALPHABETICAL_BY_NAME, size = 200,
+            )
+        ) {
+            is NavidromeResult.Success -> LoadState.Ready(result.value)
+            is NavidromeResult.Failure -> LoadState.Failed(result.message)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        androidx.compose.foundation.layout.Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            if (showArtists) {
+                Button(onClick = { showArtists = true }) { Text("아티스트") }
+                TextButton(onClick = { showArtists = false }) { Text("앨범") }
+            } else {
+                TextButton(onClick = { showArtists = true }) { Text("아티스트") }
+                Button(onClick = { showArtists = false }) { Text("앨범") }
+            }
+        }
+        if (showArtists) {
+            when (val current = artistsState) {
+                is LoadState.Loading -> LoadingBox()
+                is LoadState.Failed -> MessageBox(current.message)
+                is LoadState.Ready -> {
+                    if (current.value.isEmpty()) {
+                        MessageBox("아티스트가 없습니다.")
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            items(current.value, key = { it.id }) { artist ->
+                                ArtistRow(artist = artist, onClick = { onArtistClick(artist) })
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            when (val current = albumsState) {
+                is LoadState.Loading -> LoadingBox()
+                is LoadState.Failed -> MessageBox(current.message)
+                is LoadState.Ready -> {
+                    if (current.value.isEmpty()) {
+                        MessageBox("앨범이 없습니다.")
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            items(current.value, key = { it.id }) { album ->
+                                AlbumRow(album = album, onClick = { onAlbumClick(album) })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Integrated search (spec UI-10, phase 2 subset): 300 ms debounce,
+ * stale responses discarded by effect cancellation. Recent searches
+ * and filters are later phases.
+ */
+@Composable
+fun SearchScreen(
+    session: Session,
+    currentTrackId: String?,
+    onArtistClick: (Artist) -> Unit,
+    onAlbumClick: (Album) -> Unit,
+    onPlayTracks: (List<Track>, Int) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var state by remember { mutableStateOf<LoadState<SearchResults>?>(null) }
+
+    LaunchedEffect(session, query) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            state = null
+            return@LaunchedEffect
+        }
+        delay(300L)
+        state = LoadState.Loading
+        state = when (
+            val result = session.client.search(session.server, session.credentials, trimmed)
+        ) {
+            is NavidromeResult.Success -> LoadState.Ready(result.value)
+            is NavidromeResult.Failure -> LoadState.Failed(result.message)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text("검색") },
+            placeholder = { Text("곡, 아티스트, 앨범") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+        )
+        when (val current = state) {
+            null -> MessageBox("검색어를 입력해 주세요.")
+            is LoadState.Loading -> LoadingBox()
+            is LoadState.Failed -> MessageBox(current.message)
+            is LoadState.Ready -> {
+                val results = current.value
+                if (results.artists.isEmpty() && results.albums.isEmpty() &&
+                    results.tracks.isEmpty()
+                ) {
+                    MessageBox("검색 결과가 없습니다.")
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        if (results.artists.isNotEmpty()) {
+                            item(key = "search-artists") { SectionTitle("아티스트") }
+                            items(results.artists, key = { "artist-${it.id}" }) { artist ->
+                                ArtistRow(artist = artist, onClick = { onArtistClick(artist) })
+                            }
+                        }
+                        if (results.albums.isNotEmpty()) {
+                            item(key = "search-albums") { SectionTitle("앨범") }
+                            items(results.albums, key = { "album-${it.id}" }) { album ->
+                                AlbumRow(album = album, onClick = { onAlbumClick(album) })
+                            }
+                        }
+                        if (results.tracks.isNotEmpty()) {
+                            item(key = "search-tracks") { SectionTitle("곡") }
+                            itemsIndexed(results.tracks, key = { _, track -> "track-${track.id}" }) { index, track ->
+                                TrackRow(
+                                    track = track,
+                                    isCurrent = track.id == currentTrackId,
+                                    onClick = { onPlayTracks(results.tracks, index) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AlbumDetailScreen(
+    session: Session,
+    album: Album,
+    currentTrackId: String?,
+    onBack: () -> Unit,
+    onPlayTracks: (List<Track>, Int) -> Unit,
+) {
+    var state by remember(session, album.id) {
+        mutableStateOf<LoadState<AlbumDetail>>(LoadState.Loading)
+    }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(session, album.id) {
+        state = when (
+            val result = session.client.getAlbum(session.server, session.credentials, album.id)
+        ) {
+            is NavidromeResult.Success -> LoadState.Ready(result.value)
+            is NavidromeResult.Failure -> LoadState.Failed(result.message)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text("← 뒤로")
+        }
+        when (val current = state) {
+            is LoadState.Loading -> LoadingBox()
+            is LoadState.Failed -> MessageBox(current.message)
+            is LoadState.Ready -> {
+                val detail = current.value
+                SectionTitle(detail.album.name)
+                detail.album.artist?.let { artist ->
+                    Text(
+                        text = artist,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                if (detail.tracks.isEmpty()) {
+                    MessageBox("곡이 없습니다.")
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        itemsIndexed(detail.tracks, key = { _, track -> track.id }) { index, track ->
+                            TrackRow(
+                                track = track,
+                                isCurrent = track.id == currentTrackId,
+                                onClick = { onPlayTracks(detail.tracks, index) },
+                                onToggleStar = {
+                                    scope.launch {
+                                        val target = !track.starred
+                                        val result = session.client.setTrackStarred(
+                                            session.server, session.credentials,
+                                            track.id, target,
+                                        )
+                                        if (result is NavidromeResult.Success) {
+                                            val updated = detail.tracks.map {
+                                                if (it.id == track.id) {
+                                                    it.copy(starred = target)
+                                                } else {
+                                                    it
+                                                }
+                                            }
+                                            state = LoadState.Ready(detail.copy(tracks = updated))
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ArtistDetailScreen(
+    session: Session,
+    artist: Artist,
+    onBack: () -> Unit,
+    onAlbumClick: (Album) -> Unit,
+) {
+    var state by remember(session, artist.id) {
+        mutableStateOf<LoadState<ArtistDetail>>(LoadState.Loading)
+    }
+
+    LaunchedEffect(session, artist.id) {
+        state = when (
+            val result = session.client.getArtist(session.server, session.credentials, artist.id)
+        ) {
+            is NavidromeResult.Success -> LoadState.Ready(result.value)
+            is NavidromeResult.Failure -> LoadState.Failed(result.message)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text("← 뒤로")
+        }
+        when (val current = state) {
+            is LoadState.Loading -> LoadingBox()
+            is LoadState.Failed -> MessageBox(current.message)
+            is LoadState.Ready -> {
+                SectionTitle(current.value.artist.name)
+                if (current.value.albums.isEmpty()) {
+                    MessageBox("앨범이 없습니다.")
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(current.value.albums, key = { it.id }) { album ->
+                            AlbumRow(album = album, onClick = { onAlbumClick(album) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Playlist / download tabs are empty states in phase 2. */
+@Composable
+fun EmptyTabScreen(title: String, message: String) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        SectionTitle(title)
+        MessageBox(message)
+    }
+}

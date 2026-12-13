@@ -20,7 +20,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,21 +34,23 @@ import kotlinx.coroutines.launch
 import kr.ai.cw.music.shared.model.Credentials
 import kr.ai.cw.music.shared.model.MusicServer
 import kr.ai.cw.music.shared.model.ServerKind
+import kr.ai.cw.music.shared.navidrome.NavidromeClient
 import kr.ai.cw.music.shared.navidrome.NavidromeResult
-import kr.ai.cw.music.shared.navidrome.createNavidromeClient
 import kr.ai.cw.music.shared.navidrome.isCleartextUrl
 import kr.ai.cw.music.shared.navidrome.normalizeBaseUrl
 
 /**
  * First-run server selection + login (spec section 2).
  *
- * Phase 1 validates credentials with a Subsonic `ping` only.
- * TODO(phase 2): persist the account with Keystore-backed encryption,
- * auto-login with the last active account, multi-server/account management,
- * and navigation into the library after login.
+ * Validates credentials with a Subsonic `ping`; on success the caller
+ * persists the account (Keystore-encrypted) and enters the library.
+ * Multi-server/account management is a later phase.
  */
 @Composable
-fun LoginScreen() {
+fun LoginScreen(
+    client: NavidromeClient,
+    onLoginSuccess: (MusicServer, Credentials) -> Unit,
+) {
     var kind by remember { mutableStateOf(ServerKind.CW_MUSIC) }
     var serverName by remember { mutableStateOf("") }
     var serverAddress by remember { mutableStateOf("") }
@@ -60,10 +61,6 @@ fun LoginScreen() {
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
 
-    val client = remember { createNavidromeClient() }
-    DisposableEffect(client) {
-        onDispose { client.close() }
-    }
     val scope = rememberCoroutineScope()
 
     val normalizedAddress = remember(kind, serverAddress) {
@@ -108,18 +105,10 @@ fun LoginScreen() {
         loading = true
         statusMessage = null
         scope.launch {
-            // Credentials are used for this request only; nothing is stored
-            // or logged in phase 1.
-            when (val result = client.ping(server, Credentials(username.trim(), password))) {
+            val credentials = Credentials(username.trim(), password)
+            when (val result = client.ping(server, credentials)) {
                 is NavidromeResult.Success -> {
-                    val info = result.value
-                    statusMessage = buildString {
-                        append("연결 성공")
-                        info.serverType?.let { append(" · $it") }
-                        info.serverVersion?.let { append(" $it") }
-                        append("\n라이브러리 화면은 다음 단계에서 연결됩니다.")
-                    }
-                    statusIsError = false
+                    onLoginSuccess(server, credentials)
                 }
                 is NavidromeResult.Failure -> {
                     statusMessage = result.message

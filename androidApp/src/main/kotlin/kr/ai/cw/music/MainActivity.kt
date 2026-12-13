@@ -8,7 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import kr.ai.cw.music.ui.CwMusicTheme
-import kr.ai.cw.music.ui.LoginScreen
+import kr.ai.cw.music.ui.AppRoot
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -19,11 +19,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    // Phase 1: server selection + login only.
-                    // TODO(phase 2): restore last account/screen and go
-                    // straight to the library when an account exists
-                    // (spec sections 2, UI-18).
-                    LoginScreen()
+                    AppRoot()
                 }
             }
         }

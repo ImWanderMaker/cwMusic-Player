@@ -1,8 +1,15 @@
 package kr.ai.cw.music.shared.navidrome
 
+import kr.ai.cw.music.shared.model.Album
+import kr.ai.cw.music.shared.model.AlbumDetail
+import kr.ai.cw.music.shared.model.AlbumListType
+import kr.ai.cw.music.shared.model.Artist
+import kr.ai.cw.music.shared.model.ArtistDetail
 import kr.ai.cw.music.shared.model.Credentials
 import kr.ai.cw.music.shared.model.MusicServer
+import kr.ai.cw.music.shared.model.SearchResults
 import kr.ai.cw.music.shared.model.ServerInfo
+import kr.ai.cw.music.shared.model.Starred
 
 /** Outcome of a Navidrome API call. Errors carry no credentials. */
 sealed interface NavidromeResult<out T> {
@@ -18,12 +25,80 @@ sealed interface NavidromeResult<out T> {
 /**
  * Navidrome (Subsonic / OpenSubsonic) API client.
  *
- * Phase 1 covers server ping, which doubles as login validation: the
- * Subsonic `ping` method only succeeds with valid credentials.
- * Library, playlist, streaming and download methods arrive in later phases.
+ * `ping` doubles as login validation: it only succeeds with valid
+ * credentials. Phase 2 adds library browsing, search, favorites and
+ * stream URL building (Player spec section 8.2). Playlist editing,
+ * downloads and sharing arrive in later phases.
  */
 interface NavidromeClient {
     suspend fun ping(server: MusicServer, credentials: Credentials): NavidromeResult<ServerInfo>
+
+    suspend fun getAlbumList(
+        server: MusicServer,
+        credentials: Credentials,
+        type: AlbumListType,
+        size: Int = 50,
+        offset: Int = 0,
+    ): NavidromeResult<List<Album>>
+
+    suspend fun getArtists(
+        server: MusicServer,
+        credentials: Credentials,
+    ): NavidromeResult<List<Artist>>
+
+    suspend fun getArtist(
+        server: MusicServer,
+        credentials: Credentials,
+        artistId: String,
+    ): NavidromeResult<ArtistDetail>
+
+    suspend fun getAlbum(
+        server: MusicServer,
+        credentials: Credentials,
+        albumId: String,
+    ): NavidromeResult<AlbumDetail>
+
+    suspend fun search(
+        server: MusicServer,
+        credentials: Credentials,
+        query: String,
+        artistCount: Int = 20,
+        albumCount: Int = 20,
+        songCount: Int = 50,
+    ): NavidromeResult<SearchResults>
+
+    suspend fun getStarred(
+        server: MusicServer,
+        credentials: Credentials,
+    ): NavidromeResult<Starred>
+
+    /** Stars or unstars one track (`star` / `unstar` with `id`). */
+    suspend fun setTrackStarred(
+        server: MusicServer,
+        credentials: Credentials,
+        trackId: String,
+        starred: Boolean,
+    ): NavidromeResult<Unit>
+
+    /**
+     * Builds a stream URL for the player. The URL carries token-auth
+     * parameters, so it must never be logged or persisted (spec 8.2).
+     * [maxBitRateKbps] null means the original file (`format=raw`).
+     */
+    fun streamUrl(
+        server: MusicServer,
+        credentials: Credentials,
+        trackId: String,
+        maxBitRateKbps: Int? = null,
+    ): String
+
+    /** Cover art URL; same no-logging rule as [streamUrl]. */
+    fun coverArtUrl(
+        server: MusicServer,
+        credentials: Credentials,
+        coverArtId: String,
+        sizePx: Int = 300,
+    ): String
 
     fun close()
 }

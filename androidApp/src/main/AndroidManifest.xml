@@ -29,7 +29,7 @@
             </intent-filter>
         </activity>
 
-        <!-- TODO(phase 2): MediaLibraryService for background playback,
+        <!-- TODO(phase 3): MediaLibraryService for background playback,
              media session, Android Auto (spec sections 6, 8.3). -->
     </application>
 

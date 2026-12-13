@@ -75,3 +75,93 @@ class NavidromeClientTest {
         assertIs<NavidromeResult.Failure>(parsePingResponse("{}"))
     }
 }
+
+class NavidromeParsingTest {
+
+    @Test
+    fun parseAlbumList() {
+        val body = """
+            {"subsonic-response":{"status":"ok","albumList2":{"album":[
+              {"id":"a1","name":"Album One","artist":"Artist","artistId":"ar1",
+               "year":2024,"songCount":10,"duration":2400,"coverArt":"al-a1"}
+            ]}}}
+        """.trimIndent()
+        val result = assertIs<NavidromeResult.Success<*>>(parseAlbumListResponse(body))
+        val albums = result.value as List<*>
+        assertEquals(1, albums.size)
+        val album = albums[0] as kr.ai.cw.music.shared.model.Album
+        assertEquals("Album One", album.name)
+        assertEquals(2024, album.year)
+    }
+
+    @Test
+    fun parseArtistsFlattensIndex() {
+        val body = """
+            {"subsonic-response":{"status":"ok","artists":{"index":[
+              {"name":"A","artist":[{"id":"1","name":"Alpha","albumCount":2}]},
+              {"name":"B","artist":[{"id":"2","name":"Beta"}]}
+            ]}}}
+        """.trimIndent()
+        val result = assertIs<NavidromeResult.Success<*>>(parseArtistsResponse(body))
+        assertEquals(2, (result.value as List<*>).size)
+    }
+
+    @Test
+    fun parseAlbumDetailTracksAndStarred() {
+        val body = """
+            {"subsonic-response":{"status":"ok","album":{"id":"a1","name":"Album",
+             "song":[
+               {"id":"s1","title":"First","artist":"Artist","duration":180,
+                "track":1,"suffix":"flac","starred":"2026-01-01T00:00:00Z"},
+               {"id":"s2","title":"Second","duration":200,"track":2}
+             ]}}}
+        """.trimIndent()
+        val result = assertIs<NavidromeResult.Success<*>>(parseAlbumDetailResponse(body))
+        val detail = result.value as kr.ai.cw.music.shared.model.AlbumDetail
+        assertEquals(2, detail.tracks.size)
+        assertTrue(detail.tracks[0].starred)
+        assertFalse(detail.tracks[1].starred)
+    }
+
+    @Test
+    fun parseSearchAndStarred() {
+        val searchBody = """
+            {"subsonic-response":{"status":"ok","searchResult3":{
+              "artist":[{"id":"1","name":"Alpha"}],
+              "album":[{"id":"a1","name":"Album"}],
+              "song":[{"id":"s1","title":"Song"}]}}}
+        """.trimIndent()
+        val search = assertIs<NavidromeResult.Success<*>>(parseSearchResponse(searchBody))
+        val results = search.value as kr.ai.cw.music.shared.model.SearchResults
+        assertEquals(1, results.artists.size)
+        assertEquals(1, results.albums.size)
+        assertEquals(1, results.tracks.size)
+
+        val starredBody = """
+            {"subsonic-response":{"status":"ok","starred2":{
+              "song":[{"id":"s1","title":"Song"}]}}}
+        """.trimIndent()
+        val starred = assertIs<NavidromeResult.Success<*>>(parseStarredResponse(starredBody))
+        assertEquals(1, (starred.value as kr.ai.cw.music.shared.model.Starred).tracks.size)
+    }
+
+    @Test
+    fun streamUrlHasTokenNotPassword() {
+        val server = kr.ai.cw.music.shared.model.MusicServer.cwMusic()
+        val url = buildStreamUrl(
+            server, Credentials("user name", "secret-password"),
+            trackId = "song/1", maxBitRateKbps = null, salt = "testsalt",
+        )
+        assertTrue(url.startsWith("https://music.cw.ai.kr/rest/stream.view?"))
+        assertTrue(url.contains("id=song%2F1"))
+        assertTrue(url.contains("format=raw"))
+        assertTrue(url.contains("u=user%20name"))
+        assertFalse(url.contains("secret-password"))
+    }
+
+    @Test
+    fun urlEncodeUtf8() {
+        assertEquals("%EA%B0%80", urlEncode("가"))
+        assertEquals("a-b_c.d~e", urlEncode("a-b_c.d~e"))
+    }
+}

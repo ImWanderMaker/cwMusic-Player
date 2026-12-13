@@ -93,3 +93,39 @@ enum class PlaybackState {
     ENDED,
     ERROR,
 }
+
+/** Album list kinds for `getAlbumList2` (Player spec section 8.2). */
+enum class AlbumListType(val apiValue: String) {
+    NEWEST("newest"),
+    RECENT("recent"),
+    FREQUENT("frequent"),
+    RANDOM("random"),
+    ALPHABETICAL_BY_NAME("alphabeticalByName"),
+    STARRED("starred"),
+}
+
+/** Artist with its albums (`getArtist`). */
+data class ArtistDetail(
+    val artist: Artist,
+    val albums: List<Album>,
+)
+
+/** Album with its tracks (`getAlbum`). */
+data class AlbumDetail(
+    val album: Album,
+    val tracks: List<Track>,
+)
+
+/** Grouped `search3` results. */
+data class SearchResults(
+    val artists: List<Artist> = emptyList(),
+    val albums: List<Album> = emptyList(),
+    val tracks: List<Track> = emptyList(),
+)
+
+/** Grouped `getStarred2` results. */
+data class Starred(
+    val artists: List<Artist> = emptyList(),
+    val albums: List<Album> = emptyList(),
+    val tracks: List<Track> = emptyList(),
+)
