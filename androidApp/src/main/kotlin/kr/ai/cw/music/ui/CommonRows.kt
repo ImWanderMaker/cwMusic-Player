@@ -294,8 +294,8 @@ fun AlbumRow(album: Album, coverUrl: String?, onClick: () -> Unit) {
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(
-                horizontal = if (compact) 8.dp else 16.dp,
-                vertical = if (compact) 6.dp else 8.dp,
+                horizontal = 16.dp,
+                vertical = 8.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
