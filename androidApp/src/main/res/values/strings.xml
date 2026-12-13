@@ -787,4 +787,6 @@
     <string name="downloads_group_by">분류</string>
     <string name="downloads_free_short">여유 %1$s</string>
     <string name="downloads_search_short">검색</string>
+    <string name="player_extras_open">추가 재생 버튼 펼치기</string>
+    <string name="player_extras_close">추가 재생 버튼 접기</string>
 </resources>

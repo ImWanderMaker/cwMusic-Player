@@ -6,6 +6,10 @@ import androidx.compose.foundation.border
 
 import kr.ai.cw.music.R
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import kr.ai.cw.music.data.EmbeddedLyrics
 import kr.ai.cw.music.data.DownloadState
 import androidx.compose.ui.unit.sp
@@ -113,6 +117,7 @@ fun FullPlayerScreen(
     var lyricsFullscreen by remember { mutableStateOf(false) }
     var showDetails by remember { mutableStateOf(false) }
     var showCoverZoom by remember { mutableStateOf(false) }
+    var extrasOpen by remember { mutableStateOf(false) }
     var heartBurst by remember { mutableStateOf(false) }
 
     LaunchedEffect(track?.id, playback.isPlaying) {
@@ -126,6 +131,7 @@ fun FullPlayerScreen(
         showLyrics = false
         lyricsFullscreen = false
     }
+    BackHandler(enabled = extrasOpen) { extrasOpen = false }
     LaunchedEffect(heartBurst) {
         if (heartBurst) {
             delay(700L)
@@ -428,46 +434,58 @@ fun FullPlayerScreen(
                         color = MaterialTheme.colorScheme.onSurface)
                 }
             }
+        }
+    }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+    val extraPanel: @Composable () -> Unit = {
+        ExtraControlsHandle(extrasOpen) { extrasOpen = it }
+        androidx.compose.animation.AnimatedVisibility(visible = extrasOpen) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 136.dp)
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                RatingStars(
-                    rating = track.rating,
-                    enabled = !offlineMode,
-                    onRate = { rating ->
-                        scope.launch {
-                            val result = session.client.setRating(
-                                session.server, session.credentials,
-                                track.id, rating,
-                            )
-                            if (result is NavidromeResult.Success) {
-                                playback.updateTrackRating(
-                                    track.id, rating.takeIf { it > 0 },
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RatingStars(
+                        rating = track.rating,
+                        enabled = !offlineMode,
+                        onRate = { rating ->
+                            scope.launch {
+                                val result = session.client.setRating(
+                                    session.server, session.credentials,
+                                    track.id, rating,
                                 )
+                                if (result is NavidromeResult.Success) {
+                                    playback.updateTrackRating(
+                                        track.id, rating.takeIf { it > 0 },
+                                    )
+                                }
                             }
-                        }
-                    },
-                )
+                        },
+                    )
 
-                TextButton(
-                    enabled = !offlineMode,
-                    onClick = {
-                        onShare(
-                            ShareRequest(
-                                ids = listOf(track.id),
-                                label = track.title,
-                            ),
-                        )
-                    },
-                ) { Text(stringResource(R.string.common_share)) }
+                    TextButton(
+                        enabled = !offlineMode,
+                        onClick = {
+                            extrasOpen = false
+                            onShare(
+                                ShareRequest(
+                                    ids = listOf(track.id),
+                                    label = track.title,
+                                ),
+                            )
+                        },
+                    ) { Text(stringResource(R.string.common_share)) }
+                }
+
+                PlaybackExtrasRow(playback = playback)
             }
-
-            PlaybackExtrasRow(playback = playback)
         }
     }
 
@@ -481,7 +499,7 @@ fun FullPlayerScreen(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val boxMaxWidth = maxWidth
             val boxMaxHeight = maxHeight
-            val wide = boxMaxWidth >= 700.dp
+            val wide = boxMaxWidth >= 700.dp || boxMaxWidth > boxMaxHeight * 1.35f
             if (wide) {
                 // Tablet / unfolded foldable / landscape phone
                 // (spec UI-14): LP left, controls right.
@@ -493,12 +511,10 @@ fun FullPlayerScreen(
                 ) {
                     val lpSize = minOf(boxMaxHeight * 0.8f, boxMaxWidth * 0.45f)
                     lpAndLyrics(Modifier.size(lpSize))
-                    controls(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .padding(start = 24.dp),
-                    )
+                    Column(Modifier.weight(1f).fillMaxHeight().padding(start = 24.dp)) {
+                        controls(Modifier.weight(1f).fillMaxWidth())
+                        extraPanel()
+                    }
                 }
             } else {
                 Column(
@@ -507,18 +523,22 @@ fun FullPlayerScreen(
                         .padding(horizontal = 24.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    val lpSize = if (lyricsFullscreen && showLyrics) {
-                        boxMaxHeight * 0.55f
-                    } else {
-                        minOf(boxMaxWidth * 0.84f, boxMaxHeight * 0.445f)
-                    }
-                    lpAndLyrics(Modifier.size(lpSize))
-                    controls(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
+                    // Reserve the handle and controls first. The square record takes
+                    // the remaining space instead of clipping the lyrics/queue row.
+                    val focusLyrics = lyricsFullscreen && showLyrics
+                    val minArt = if (focusLyrics) boxMaxHeight * .48f
+                        else minOf(186.dp, boxMaxHeight * .30f)
+                    val maxArt = if (focusLyrics) boxMaxWidth * .88f else boxMaxWidth * .84f
+                    val reserved = if (extrasOpen) 136.dp else 0.dp
+                    val controlsLimit = (boxMaxHeight - minArt - 64.dp - reserved)
+                        .coerceAtLeast(48.dp)
+                    lpAndLyrics(
+                        Modifier.weight(1f).fillMaxWidth().padding(vertical = 4.dp)
+                            .wrapContentSize(Alignment.Center)
+                            .widthIn(max = maxArt).aspectRatio(1f),
                     )
+                    controls(Modifier.fillMaxWidth().heightIn(max = controlsLimit))
+                    extraPanel()
                 }
             }
         }
@@ -550,6 +570,35 @@ fun FullPlayerScreen(
             downloadedSizeBytes = downloadedSizeBytes(track),
             onDismiss = { showDetails = false },
         )
+    }
+}
+
+@Composable
+private fun ExtraControlsHandle(expanded: Boolean, onChange: (Boolean) -> Unit) {
+    val label = stringResource(if (expanded) R.string.player_extras_close else R.string.player_extras_open)
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = Modifier.fillMaxWidth().height(48.dp)
+            .semantics { contentDescription = label }
+            .clickable(onClickLabel = label) { onChange(!expanded) }
+            .pointerInput(expanded) {
+                val threshold = 12.dp.toPx()
+                var distance = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { distance = 0f },
+                    onVerticalDrag = { _, dy -> distance += dy },
+                    onDragEnd = {
+                        if (!expanded && distance < -threshold) onChange(true)
+                        if (expanded && distance > threshold) onChange(false)
+                    },
+                )
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(Modifier.size(38.dp, 4.dp).background(tint.copy(alpha = .48f), CircleShape))
+        Glyph(Mark.Down, color = if (expanded) MaterialTheme.colorScheme.primary else tint,
+            size = 19.dp, modifier = Modifier.graphicsLayer { rotationZ = if (expanded) 0f else 180f })
     }
 }
 

@@ -785,4 +785,6 @@
     <string name="downloads_group_by">Group by</string>
     <string name="downloads_free_short">%1$s free</string>
     <string name="downloads_search_short">Search</string>
+    <string name="player_extras_open">Expand playback controls</string>
+    <string name="player_extras_close">Collapse playback controls</string>
 </resources>
