@@ -165,6 +165,12 @@ private fun AppContent(
     var detailedLogEnabled by remember {
         mutableStateOf(settingsStore.detailedLogEnabled)
     }
+    var autoSelectEnabled by remember {
+        mutableStateOf(settingsStore.autoSelectEnabled)
+    }
+    // Mini player closed (spec UI-03): the continue-listening
+    // card replaces it on home; mutually exclusive.
+    var miniPlayerDismissed by remember { mutableStateOf(false) }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     // Account whose saved playback state has been restored (or
     // found unnecessary because the service already has a queue).
@@ -257,6 +263,7 @@ private fun AppContent(
         if (offlineMode) null else session.coverUrl(track.coverArtId)
 
     fun playTracks(tracks: List<Track>, startIndex: Int) {
+        miniPlayerDismissed = false
         ensureNotificationPermission()
         if (offlineMode) {
             val downloaded = tracks.filter {
@@ -501,6 +508,84 @@ private fun AppContent(
         }
     }
 
+    // Continue-listening card vs mini player (spec UI-03): a
+    // restored paused queue starts as the home card; playing
+    // brings the mini player back.
+    LaunchedEffect(playback.isRestoredPaused, playback.isPlaying) {
+        if (playback.isRestoredPaused) miniPlayerDismissed = true
+        if (playback.isPlaying) miniPlayerDismissed = false
+    }
+
+    // Auto-selection (spec 3.2, phase 10): when two or fewer
+    // tracks remain after the current one, prepare the next 10
+    // before the queue runs out. Repeat modes take priority and
+    // offline candidates are downloads only (spec 4.3). The
+    // original list is never modified.
+    var autoSelectAttemptKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(
+        autoSelectEnabled,
+        playback.isPlaying,
+        playback.currentIndex,
+        playback.queue.size,
+        playback.repeatMode,
+        offlineMode,
+        currentAccount.id,
+    ) {
+        if (!autoSelectEnabled || !playback.isPlaying) {
+            return@LaunchedEffect
+        }
+        if (playback.repeatMode !=
+            kr.ai.cw.music.playback.RepeatMode.OFF
+        ) {
+            return@LaunchedEffect
+        }
+        val current = playback.currentTrack ?: return@LaunchedEffect
+        val remaining = playback.queue.size - playback.currentIndex - 1
+        if (remaining > 2) return@LaunchedEffect
+        val attemptKey = currentAccount.id + ":" + current.id + ":" +
+            playback.queue.size
+        if (autoSelectAttemptKey == attemptKey) return@LaunchedEffect
+        autoSelectAttemptKey = attemptKey
+        val seeds = playback.queue
+            .take(playback.currentIndex + 1)
+            .takeLast(5)
+        val excludeIds = playback.queue.map { it.id }.toSet()
+        val candidates = if (offlineMode) {
+            downloadManager.downloadsFor(session.server).map { it.track }
+        } else {
+            val similar = client.getSimilarSongs(
+                session.server, session.credentials, current.id, count = 30,
+            )
+            val similarTracks =
+                (similar as? NavidromeResult.Success)?.value.orEmpty()
+            if (similarTracks.size >= 10) {
+                similarTracks
+            } else {
+                val random = client.getRandomSongs(
+                    session.server, session.credentials,
+                    count = 30, genre = current.genre,
+                )
+                val starred = client.getStarred(
+                    session.server, session.credentials,
+                )
+                similarTracks +
+                    ((random as? NavidromeResult.Success)?.value
+                        .orEmpty()) +
+                    ((starred as? NavidromeResult.Success)?.value
+                        ?.tracks.orEmpty())
+            }
+        }
+        val picked = kr.ai.cw.music.data.selectAutoTracks(
+            seeds = seeds,
+            candidates = candidates,
+            excludeIds = excludeIds,
+            count = 10,
+        )
+        if (picked.isNotEmpty()) {
+            playback.appendAutoSelected(picked, ::streamUrl, ::coverUrl)
+        }
+    }
+
     // Android TV (spec UI-15): leanback devices get the TV layout;
     // session/playback/scrobble above are shared with the phone UI.
     val isTv = remember {
@@ -665,26 +750,40 @@ private fun AppContent(
                 cacheEnabled = settingsStore.cacheEnabled
                 cacheLimitGb = settingsStore.cacheLimitGb
                 homeSections = settingsStore.homeSections
+                autoSelectEnabled = settingsStore.autoSelectEnabled
                 externalLyricsChoice = settingsStore.externalLyricsChoice
                 playback.applyAudioSettings()
                 buildString {
-                    append("복원이 끝났습니다. ")
-                    append("다운로드 ${result.downloadsRegistered}곡 등록")
+                    append(
+                        context.getString(
+                            R.string.backup_import_done,
+                            result.downloadsRegistered,
+                        ),
+                    )
                     if (result.downloadsMissing.isNotEmpty()) {
-                        append(", 파일이 없어 ${result.downloadsMissing.size}곡 누락")
+                        append(
+                            context.getString(
+                                R.string.backup_import_missing,
+                                result.downloadsMissing.size,
+                            ),
+                        )
                     }
                     append(". ")
                     if (result.accountsAlreadyRegistered > 0) {
                         append(
-                            "계정 ${result.accountsAlreadyRegistered}개는 " +
-                                "이미 등록돼 있습니다. ",
+                            context.getString(
+                                R.string.backup_import_accounts,
+                                result.accountsAlreadyRegistered,
+                            ) + " ",
                         )
                     }
                     if (result.accountsNeedingLogin.isNotEmpty()) {
                         append(
-                            "다시 로그인이 필요한 계정: " +
-                                result.accountsNeedingLogin.joinToString(", ") +
-                                " (계정 추가에서 로그인하세요)",
+                            context.getString(
+                                R.string.backup_import_need_login,
+                                result.accountsNeedingLogin
+                                    .joinToString(", "),
+                            ),
                         )
                     }
                 }
@@ -704,6 +803,11 @@ private fun AppContent(
                 developerMode = enabled
                 settingsStore.developerMode = enabled
                 if (!enabled) detailedLogEnabled = false
+            },
+            autoSelectEnabled = autoSelectEnabled,
+            onAutoSelectChange = { enabled ->
+                autoSelectEnabled = enabled
+                settingsStore.autoSelectEnabled = enabled
             },
             detailedLogEnabled = detailedLogEnabled,
             onDetailedLogChange = { enabled ->
@@ -726,6 +830,8 @@ private fun AppContent(
                     "PLAYBACK" -> {
                         streamQualityKbps = 0
                         settingsStore.streamQualityKbps = 0
+                        autoSelectEnabled = true
+                        settingsStore.autoSelectEnabled = true
                     }
                     "AUDIO" -> {
                         audioSettings = AudioSettings()
@@ -775,6 +881,11 @@ private fun AppContent(
             session = session,
             playback = playback,
             offlineMode = offlineMode,
+            autoSelectEnabled = autoSelectEnabled,
+            onAutoSelectChange = { enabled ->
+                autoSelectEnabled = enabled
+                settingsStore.autoSelectEnabled = enabled
+            },
             onBack = { showQueue = false },
             onTrackMenu = { track -> trackMenu(track) },
         )
@@ -858,12 +969,23 @@ private fun AppContent(
                         }
                     }
                 }
-                MiniPlayer(
-                    session = session,
-                    playback = playback,
-                    offlineMode = offlineMode,
-                    onOpenPlayer = { showPlayer = true },
-                )
+                if (!miniPlayerDismissed || playback.isPlaying) {
+                    MiniPlayer(
+                        session = session,
+                        playback = playback,
+                        offlineMode = offlineMode,
+                        onOpenPlayer = { showPlayer = true },
+                        onClose = {
+                            // Close pauses local playback and shows
+                            // the continue card (spec UI-03);
+                            // queue/position/modes are preserved.
+                            if (playback.isPlaying) {
+                                playback.togglePlayPause()
+                            }
+                            miniPlayerDismissed = true
+                        },
+                    )
+                }
                 NavigationBar {
                     Tab.entries.forEach { item ->
                         NavigationBarItem(
@@ -937,6 +1059,31 @@ private fun AppContent(
                     tab == Tab.HOME -> HomeScreen(
                         session = session,
                         sections = homeSections,
+                        continueListening = playback.currentTrack
+                            ?.takeIf {
+                                miniPlayerDismissed && !playback.isPlaying
+                            }
+                            ?.let { track ->
+                                ContinueListening(
+                                    track = track,
+                                    positionMs = playback.positionMs,
+                                    durationMs = playback.durationMs
+                                        .takeIf { it > 0L }
+                                        ?: (track.durationSeconds
+                                            ?.times(1000L) ?: 0L),
+                                    sourceName = session.server.name,
+                                    coverUrl = if (offlineMode) {
+                                        null
+                                    } else {
+                                        session.coverUrl(track.coverArtId)
+                                    },
+                                    onPlay = {
+                                        miniPlayerDismissed = false
+                                        ensureNotificationPermission()
+                                        playback.togglePlayPause()
+                                    },
+                                )
+                            },
                         onAlbumClick = { album ->
                             detailStack = listOf(Detail.AlbumDetail(album))
                         },
@@ -997,6 +1144,7 @@ private fun MiniPlayer(
     playback: PlaybackController,
     offlineMode: Boolean,
     onOpenPlayer: () -> Unit,
+    onClose: () -> Unit,
 ) {
     val track = playback.currentTrack ?: return
 
@@ -1068,6 +1216,13 @@ private fun MiniPlayer(
                     contentDescription = nextLabel
                 },
             ) { Text("⏭") }
+            val closeLabel = stringResource(R.string.a11y_close_mini_player)
+            TextButton(
+                onClick = onClose,
+                modifier = Modifier.semantics {
+                    contentDescription = closeLabel
+                },
+            ) { Text("⌄") }
         }
         val fraction = if (playback.durationMs > 0L) {
             (playback.positionMs.toFloat() / playback.durationMs.toFloat())
@@ -1105,19 +1260,42 @@ private fun buildDiagnostics(
         "?"
     }
     val track = playback.currentTrack
+    fun onOff(value: Boolean): String = context.getString(
+        if (value) R.string.diag_on else R.string.diag_off,
+    )
     return listOf(
-        "앱: cwMusic Player " + versionName,
-        "Android: " + Build.VERSION.RELEASE +
-            " (API " + Build.VERSION.SDK_INT + ")",
-        "기기: " + Build.MANUFACTURER + " " + Build.MODEL,
-        "서버: " + serverName + " (" + serverKind + ")",
-        "오프라인 모드: " + if (offlineMode) "켜짐" else "꺼짐",
-        "재생 상태: " + if (playback.isPlaying) "재생 중" else "일시정지/정지",
-        "현재 곡: " + (track?.title ?: "없음"),
-        "대기열: " + playback.queue.size + "곡",
-        "재생 속도: " + playback.playbackSpeed + "x",
-        "다운로드 등록: " + downloadCount + "곡",
-        "상세 기록: " + if (detailedLogEnabled) "켜짐" else "꺼짐",
+        context.getString(R.string.diag_app, versionName),
+        context.getString(
+            R.string.diag_android,
+            Build.VERSION.RELEASE, Build.VERSION.SDK_INT,
+        ),
+        context.getString(
+            R.string.diag_device, Build.MANUFACTURER, Build.MODEL,
+        ),
+        context.getString(R.string.diag_server, serverName, serverKind),
+        context.getString(R.string.diag_offline, onOff(offlineMode)),
+        context.getString(
+            R.string.diag_playback,
+            context.getString(
+                if (playback.isPlaying) {
+                    R.string.diag_playing
+                } else {
+                    R.string.diag_paused
+                },
+            ),
+        ),
+        context.getString(
+            R.string.diag_current_track,
+            track?.title ?: context.getString(R.string.diag_none),
+        ),
+        context.getString(R.string.diag_queue, playback.queue.size),
+        context.getString(
+            R.string.diag_speed, playback.playbackSpeed.toString(),
+        ),
+        context.getString(R.string.diag_downloads, downloadCount),
+        context.getString(
+            R.string.diag_detailed_log, onOff(detailedLogEnabled),
+        ),
     ).joinToString("\n")
 }
 

@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +41,7 @@ import kotlinx.coroutines.launch
 import kr.ai.cw.music.data.ExternalLyricsStore
 import kr.ai.cw.music.playback.PlaybackController
 import kr.ai.cw.music.playback.RepeatMode
+import kr.ai.cw.music.playback.ShuffleMode
 import kr.ai.cw.music.shared.model.Lyrics
 import kr.ai.cw.music.shared.model.Track
 import kr.ai.cw.music.shared.navidrome.NavidromeResult
@@ -186,7 +188,13 @@ fun FullPlayerScreen(
         ) {
             TextButton(onClick = { playback.toggleShuffle() }) {
                 Text(
-                    text = stringResource(R.string.player_shuffle),
+                    text = stringResource(
+                        if (playback.shuffleMode == ShuffleMode.SMART) {
+                            R.string.player_shuffle_smart
+                        } else {
+                            R.string.player_shuffle
+                        },
+                    ),
                     color = if (playback.shuffleEnabled) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -659,19 +667,24 @@ text = stringResource(R.string.lyrics_external_ask),
 }
 
 /**
- * Queue screen (spec 3.2 / UI-07 subset): current queue in order,
- * current track highlighted, tap jumps to that track.
- * TODO(phase 5): reorder, removal, multi-select, auto-selected
- * section distinction.
+ * Queue screen (spec 3.2 / UI-07, phase 10): current queue in
+ * order, already-played tracks dimmed, current track highlighted,
+ * auto-selected tracks (추천곡) marked, auto-selection switch,
+ * remove / move up-down / clear-all editing. Drag reorder,
+ * swipe removal and multi-select are later phases; up/down
+ * buttons are the conservative editing affordance for now.
  */
 @Composable
 fun QueueScreen(
     session: Session,
     playback: PlaybackController,
     offlineMode: Boolean = false,
+    autoSelectEnabled: Boolean = true,
+    onAutoSelectChange: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     onTrackMenu: (kr.ai.cw.music.shared.model.Track) -> TrackMenuActions,
 ) {
+    var showClearConfirm by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -681,25 +694,134 @@ fun QueueScreen(
             Text(
                 text = stringResource(R.string.queue_title),
                 style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            if (playback.queue.isNotEmpty()) {
+                TextButton(onClick = { showClearConfirm = true }) {
+                    Text(stringResource(R.string.queue_clear))
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.queue_auto_select),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            androidx.compose.material3.Switch(
+                checked = autoSelectEnabled,
+                onCheckedChange = onAutoSelectChange,
             )
         }
         if (playback.queue.isEmpty()) {
             MessageBox(stringResource(R.string.queue_empty))
         } else {
+            val recommendedLabel = stringResource(R.string.queue_recommended)
+            val removeLabel = stringResource(R.string.a11y_queue_remove)
+            val moveUpLabel = stringResource(R.string.a11y_move_up)
+            val moveDownLabel = stringResource(R.string.a11y_move_down)
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(
                     playback.queue,
                     key = { index, track -> "$index-${track.id}" },
                 ) { index, track ->
-                    TrackRow(
-                        track = track,
-                        isCurrent = index == playback.currentIndex,
-                        coverUrl = if (offlineMode) null else session.coverUrl(track.coverArtId),
-                        onClick = { playback.jumpTo(index) },
-                        menuActions = onTrackMenu(track),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    if (index < playback.currentIndex) {
+                                        Modifier.graphicsLayer(alpha = 0.45f)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        ) {
+                            TrackRow(
+                                track = track,
+                                isCurrent = index == playback.currentIndex,
+                                coverUrl = if (offlineMode) {
+                                    null
+                                } else {
+                                    session.coverUrl(track.coverArtId)
+                                },
+                                onClick = { playback.jumpTo(index) },
+                                menuActions = onTrackMenu(track),
+                            )
+                            if (track.id in playback.autoSelectedIds) {
+                                Text(
+                                    text = recommendedLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(
+                                        start = 76.dp,
+                                        bottom = 4.dp,
+                                    ),
+                                )
+                            }
+                        }
+                        QueueEditButton(
+                            text = "↑",
+                            label = moveUpLabel,
+                            enabled = index > 0,
+                        ) { playback.moveInQueue(index, -1) }
+                        QueueEditButton(
+                            text = "↓",
+                            label = moveDownLabel,
+                            enabled = index < playback.queue.lastIndex,
+                        ) { playback.moveInQueue(index, 1) }
+                        QueueEditButton(
+                            text = "✕",
+                            label = removeLabel,
+                            enabled = true,
+                        ) { playback.removeFromQueue(index) }
+                    }
                 }
             }
         }
+    }
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text(stringResource(R.string.queue_clear)) },
+            text = { Text(stringResource(R.string.queue_clear_confirm)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        playback.clearQueue()
+                    },
+                ) { Text(stringResource(R.string.queue_clear)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun QueueEditButton(
+    text: String,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.semantics { contentDescription = label },
+    ) {
+        Text(text = text)
     }
 }

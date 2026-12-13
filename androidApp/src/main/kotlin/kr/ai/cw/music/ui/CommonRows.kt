@@ -113,6 +113,56 @@ fun CoverImage(
     }
 }
 
+/**
+ * Playlist cover (spec UI-09, phase 10): the server cover wins;
+ * when the server has none, a 2x2 collage of up to four distinct
+ * album covers is composed. Fewer than four distinct covers keep
+ * placeholder cells so the layout stays stable.
+ */
+@Composable
+fun PlaylistCoverImage(
+    serverCoverUrl: String?,
+    collageCoverUrls: List<String?>,
+    label: String,
+    size: Dp = 48.dp,
+) {
+    if (serverCoverUrl != null || collageCoverUrls.isEmpty()) {
+        CoverImage(coverUrl = serverCoverUrl, label = label, size = size)
+        return
+    }
+    val cells = (collageCoverUrls.take(4) + List(4) { null }).take(4)
+    Column(modifier = Modifier.size(size)) {
+        Row(modifier = Modifier.weight(1f)) {
+            CoverImage(
+                coverUrl = cells[0], label = label,
+                size = size / 2, modifier = Modifier.weight(1f),
+            )
+            CoverImage(
+                coverUrl = cells[1], label = label,
+                size = size / 2, modifier = Modifier.weight(1f),
+            )
+        }
+        Row(modifier = Modifier.weight(1f)) {
+            CoverImage(
+                coverUrl = cells[2], label = label,
+                size = size / 2, modifier = Modifier.weight(1f),
+            )
+            CoverImage(
+                coverUrl = cells[3], label = label,
+                size = size / 2, modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/** Distinct album cover ids from playlist tracks, first four. */
+fun collageCoverArtIds(tracks: List<Track>): List<String?> =
+    tracks
+        .filter { it.coverArtId != null }
+        .distinctBy { it.albumId ?: it.coverArtId }
+        .take(4)
+        .map { it.coverArtId }
+
 @Composable
 fun AlbumRow(album: Album, coverUrl: String?, onClick: () -> Unit) {
     Row(

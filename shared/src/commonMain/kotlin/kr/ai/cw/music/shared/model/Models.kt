@@ -83,6 +83,12 @@ data class Track(
     val coverArtId: String? = null,
     val starred: Boolean = false,
     val rating: Int? = null,
+    /** Artist id, genre, year and play count feed auto-selection
+     *  scoring (spec 3.2); null when the server omits them. */
+    val artistId: String? = null,
+    val genre: String? = null,
+    val year: Int? = null,
+    val playCount: Int? = null,
     /** OpenSubsonic ReplayGain values in dB; null when server has none. */
     val replayGainTrackDb: Double? = null,
     val replayGainAlbumDb: Double? = null,

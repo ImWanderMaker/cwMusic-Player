@@ -85,6 +85,10 @@ object Backup {
                     serializeHomeSections(settings.homeSections),
                 )
                 .put(
+                    "autoSelect",
+                    settings.autoSelectEnabled,
+                )
+                .put(
                     "externalLyrics",
                     settings.externalLyricsChoice ?: JSONObject.NULL,
                 )
@@ -271,6 +275,9 @@ object Backup {
         if (obj.has("homeSections")) {
             settings.homeSections =
                 parseHomeSections(obj.optString("homeSections"))
+        }
+        if (obj.has("autoSelect")) {
+            settings.autoSelectEnabled = obj.optBoolean("autoSelect", true)
         }
         if (obj.has("externalLyrics") && !obj.isNull("externalLyrics")) {
             settings.externalLyricsChoice = obj.optBoolean("externalLyrics")

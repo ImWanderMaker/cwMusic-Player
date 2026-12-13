@@ -253,6 +253,16 @@ internal fun parseTrack(obj: JsonObject): Track? {
         // Subsonic reports `starred` as a timestamp when starred.
         starred = obj["starred"] != null,
         rating = obj.int("userRating"),
+        artistId = obj.str("artistId"),
+        // OpenSubsonic may report a genres list instead.
+        genre = obj.str("genre") ?: try {
+            obj["genres"]?.jsonArray?.firstOrNull()
+                ?.jsonObject?.str("name")
+        } catch (e: Exception) {
+            null
+        },
+        year = obj.int("year"),
+        playCount = obj.int("playCount"),
         // OpenSubsonic ReplayGain object (spec 3.1); absent on
         // servers/files without gain info -> no adjustment.
         replayGainTrackDb = replayGain?.double("trackGain"),
@@ -273,6 +283,24 @@ internal fun parseSongResponse(body: String): NavidromeResult<Track> =
                 NavidromeResult.Success(track)
             }
         }
+    }
+
+/**
+ * Parses a song-list envelope (`similarSongs2` / `randomSongs`,
+ * each holding a `song` array) for auto-selection (spec 3.2).
+ * Extra [keys] are fallbacks for servers using the classic name.
+ */
+internal fun parseSongListResponse(
+    body: String,
+    vararg keys: String,
+): NavidromeResult<List<Track>> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> NavidromeResult.Success(
+            keys.firstNotNullOfOrNull { key ->
+                envelope.value[key]?.jsonObject?.array("song")
+            }?.objects()?.mapNotNull(::parseTrack) ?: emptyList(),
+        )
     }
 
 internal fun parseAlbumListResponse(body: String): NavidromeResult<List<Album>> =
@@ -615,6 +643,34 @@ class KtorNavidromeClient(
         server, credentials, "getSong",
         extra = mapOf("id" to trackId),
         parse = ::parseSongResponse,
+    )
+
+    override suspend fun getSimilarSongs(
+        server: MusicServer,
+        credentials: Credentials,
+        trackId: String,
+        count: Int,
+    ): NavidromeResult<List<Track>> = call(
+        server, credentials, "getSimilarSongs2",
+        extra = mapOf(
+            "id" to trackId,
+            "count" to count.toString(),
+        ),
+        parse = { body -> parseSongListResponse(body, "similarSongs2", "similarSongs") },
+    )
+
+    override suspend fun getRandomSongs(
+        server: MusicServer,
+        credentials: Credentials,
+        count: Int,
+        genre: String?,
+    ): NavidromeResult<List<Track>> = call(
+        server, credentials, "getRandomSongs",
+        extra = buildMap {
+            put("size", count.toString())
+            if (!genre.isNullOrBlank()) put("genre", genre)
+        },
+        parse = { body -> parseSongListResponse(body, "randomSongs") },
     )
 
     override suspend fun getStarred(

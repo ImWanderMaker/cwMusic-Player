@@ -796,6 +796,16 @@ class SettingsStore(context: Context) {
                 .apply()
         }
 
+    /**
+     * Auto-selection at queue end (spec 3.2, phase 10): on by
+     * default; repeat modes take priority over it.
+     */
+    var autoSelectEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SELECT, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_SELECT, value).apply()
+        }
+
     /** Hidden developer mode (spec 9.6): version tapped 7 times. */
     var developerMode: Boolean
         get() = prefs.getBoolean(KEY_DEVELOPER_MODE, false)
@@ -874,6 +884,7 @@ class SettingsStore(context: Context) {
         const val KEY_CACHE_LIMIT_GB = "cache_limit_gb"
         const val KEY_HOME_SECTIONS = "home_sections"
         const val KEY_EXTERNAL_LYRICS = "external_lyrics_choice"
+        const val KEY_AUTO_SELECT = "auto_select_enabled"
         const val KEY_DEVELOPER_MODE = "developer_mode"
         const val KEY_DETAILED_LOG = "detailed_log"
     }

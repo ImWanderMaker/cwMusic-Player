@@ -299,4 +299,27 @@ class NavidromePlaylistTest {
             kr.ai.cw.music.shared.model.selectReplayGainDb(plain, auto, true),
         )
     }
+
+    @Test
+    fun parseSimilarSongsAndTrackFields() {
+        val body = """
+            {"subsonic-response":{"status":"ok","version":"1.16.1",
+             "similarSongs2":{"song":[
+               {"id":"s1","title":"One","artist":"A","artistId":"a1",
+                "genre":"Rock","year":2001,"playCount":3},
+               {"id":"s2","title":"Two","artist":"B",
+                "genres":[{"name":"Jazz"}]}]}}}
+        """.trimIndent()
+        val tracks = assertIs<NavidromeResult.Success<*>>(
+            parseSongListResponse(body, "similarSongs2", "similarSongs"),
+        ).value as List<*>
+        assertEquals(2, tracks.size)
+        val first = tracks[0] as kr.ai.cw.music.shared.model.Track
+        assertEquals("a1", first.artistId)
+        assertEquals("Rock", first.genre)
+        assertEquals(2001, first.year)
+        assertEquals(3, first.playCount)
+        val second = tracks[1] as kr.ai.cw.music.shared.model.Track
+        assertEquals("Jazz", second.genre)
+    }
 }

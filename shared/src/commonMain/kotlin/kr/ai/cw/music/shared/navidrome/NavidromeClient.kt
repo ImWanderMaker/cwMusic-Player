@@ -78,6 +78,29 @@ interface NavidromeClient {
         trackId: String,
     ): NavidromeResult<Track>
 
+    /**
+     * Similar songs for auto-selection (spec 3.2) via
+     * `getSimilarSongs2`; empty when the server has no
+     * similarity data for the track.
+     */
+    suspend fun getSimilarSongs(
+        server: MusicServer,
+        credentials: Credentials,
+        trackId: String,
+        count: Int = 30,
+    ): NavidromeResult<List<Track>>
+
+    /**
+     * Random songs (`getRandomSongs`), optionally within one
+     * [genre]; auto-selection candidate pool (spec 3.2).
+     */
+    suspend fun getRandomSongs(
+        server: MusicServer,
+        credentials: Credentials,
+        count: Int = 30,
+        genre: String? = null,
+    ): NavidromeResult<List<Track>>
+
     suspend fun getStarred(
         server: MusicServer,
         credentials: Credentials,

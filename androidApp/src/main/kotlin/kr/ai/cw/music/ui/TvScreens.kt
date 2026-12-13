@@ -1,6 +1,7 @@
 package kr.ai.cw.music.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kr.ai.cw.music.R
 import kr.ai.cw.music.playback.PlaybackController
 import kr.ai.cw.music.shared.model.Album
 import kr.ai.cw.music.shared.model.AlbumListType
@@ -61,10 +64,10 @@ import kr.ai.cw.music.shared.navidrome.NavidromeResult
  * screen; QR approval needs Connect and is TODO (spec 8.3.1).
  * Screensaver and phone remote control are later phases.
  */
-private enum class TvSection(val label: String) {
-    HOME("홈"),
-    ALBUMS("앨범"),
-    NOW_PLAYING("재생 중"),
+private enum class TvSection(@StringRes val labelRes: Int) {
+    HOME(R.string.tv_section_home),
+    ALBUMS(R.string.tv_section_albums),
+    NOW_PLAYING(R.string.tv_section_now_playing),
 }
 
 @Composable
@@ -98,13 +101,13 @@ fun TvScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "cwMusic Player",
+                text = stringResource(R.string.app_name),
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(bottom = 16.dp),
             )
             TvSection.entries.forEachIndexed { index, item ->
                 TvNavItem(
-                    label = item.label,
+                    label = stringResource(item.labelRes),
                     selected = section == item && openAlbum == null,
                     modifier = if (index == 0) {
                         Modifier.focusRequester(firstFocus)
@@ -119,7 +122,7 @@ fun TvScreen(
             }
             if (offlineMode) {
                 Text(
-                    text = "오프라인",
+                    text = stringResource(R.string.tv_offline),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 16.dp),
@@ -151,7 +154,7 @@ fun TvScreen(
                     offlineMode = offlineMode,
                 )
                 offlineMode -> TvTrackList(
-                    title = "다운로드한 곡",
+                    title = stringResource(R.string.tv_downloaded_tracks_title),
                     tracks = downloadedTracks,
                     currentTrackId = playback.currentTrack?.id,
                     onPlayTracks = { tracks, index ->
@@ -266,15 +269,21 @@ private fun TvAlbumGrid(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
-            text = if (alphabetical) "앨범" else "최근 앨범",
+            text = stringResource(
+                if (alphabetical) {
+                    R.string.tv_section_albums
+                } else {
+                    R.string.tv_recent_albums_title
+                },
+            ),
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.padding(bottom = 16.dp),
         )
         val current = albums
         when {
             current == null -> LoadingBox()
-            failed -> MessageBox("앨범을 불러오지 못했습니다.")
-            current.isEmpty() -> MessageBox("표시할 앨범이 없습니다.")
+            failed -> MessageBox(stringResource(R.string.tv_albums_load_failed))
+            current.isEmpty() -> MessageBox(stringResource(R.string.home_no_albums))
             else -> LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 190.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -365,7 +374,7 @@ private fun TvAlbumDetail(
     val current = tracks
     when {
         current == null -> LoadingBox()
-        failed -> MessageBox("앨범을 불러오지 못했습니다.")
+        failed -> MessageBox(stringResource(R.string.tv_albums_load_failed))
         else -> TvTrackList(
             title = album.name,
             tracks = current,
@@ -391,7 +400,7 @@ private fun TvTrackList(
             modifier = Modifier.padding(bottom = 16.dp),
         )
         if (tracks.isEmpty()) {
-            MessageBox("표시할 곡이 없습니다.")
+            MessageBox(stringResource(R.string.tv_no_tracks))
             return
         }
         LazyColumn(
@@ -472,7 +481,7 @@ private fun TvNowPlaying(
 ) {
     val track = playback.currentTrack
     if (track == null) {
-        MessageBox("재생 중인 곡이 없습니다. 앨범에서 곡을 선택하세요.")
+        MessageBox(stringResource(R.string.tv_no_track_playing))
         return
     }
 
@@ -571,8 +580,11 @@ private fun TvNowPlaying(
                 }
             }
             Text(
-                text = "${formatPosition(playback.positionMs)} / " +
+                text = stringResource(
+                    R.string.tv_position,
+                    formatPosition(playback.positionMs),
                     formatPosition(playback.durationMs),
+                ),
                 style = MaterialTheme.typography.bodyLarge,
             )
         }
@@ -617,9 +629,17 @@ private fun TvNowPlaying(
                         )
                     }
                     track.suffix?.let { suffix ->
+                        val bitRate = track.bitRateKbps
                         Text(
-                            text = suffix.uppercase() +
-                                (track.bitRateKbps?.let { " · ${it}kbps" } ?: ""),
+                            text = if (bitRate != null) {
+                                stringResource(
+                                    R.string.tv_format_bitrate,
+                                    suffix.uppercase(),
+                                    bitRate,
+                                )
+                            } else {
+                                suffix.uppercase()
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 12.dp),

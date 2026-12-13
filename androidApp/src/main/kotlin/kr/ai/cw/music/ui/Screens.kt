@@ -2,6 +2,7 @@ package kr.ai.cw.music.ui
 
 import kr.ai.cw.music.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,10 +66,21 @@ private sealed interface LoadState<out T> {
  * sections are fetched; one failing section does not hide the
  * others. Pull-to-refresh is a later phase.
  */
+/** Restored-track card data for the home top (spec UI-03). */
+class ContinueListening(
+    val track: Track,
+    val positionMs: Long,
+    val durationMs: Long,
+    val sourceName: String,
+    val coverUrl: String?,
+    val onPlay: () -> Unit,
+)
+
 @Composable
 fun HomeScreen(
     session: Session,
     sections: List<HomeSectionConfig> = defaultHomeSections(),
+    continueListening: ContinueListening? = null,
     onAlbumClick: (Album) -> Unit,
 ) {
     val visibleSections = sections.filter { it.visible }.map { it.section }
@@ -120,6 +132,97 @@ fun HomeScreen(
         }
     }
 
+    Column(modifier = Modifier.fillMaxSize()) {
+        continueListening?.let { card ->
+            ContinueListeningCard(card)
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            HomeSectionsContent(
+                session = session,
+                visibleSections = visibleSections,
+                state = state,
+                onAlbumClick = onAlbumClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContinueListeningCard(card: ContinueListening) {
+    val playLabel = stringResource(R.string.a11y_play)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.home_continue_listening),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            CoverImage(
+                coverUrl = card.coverUrl,
+                label = card.track.album ?: card.track.title,
+                size = 64.dp,
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp),
+            ) {
+                Text(
+                    text = card.track.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                val subtitle = listOfNotNull(
+                    card.track.artist,
+                    card.sourceName,
+                ).joinToString(" · ")
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = formatPosition(card.positionMs) + " / " +
+                        formatPosition(card.durationMs),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Button(onClick = card.onPlay) {
+                Text(text = "▶ " + playLabel)
+            }
+        }
+        val fraction = if (card.durationMs > 0L) {
+            (card.positionMs.toFloat() / card.durationMs.toFloat())
+                .coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        androidx.compose.material3.LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun HomeSectionsContent(
+    session: Session,
+    visibleSections: List<HomeSection>,
+    state: LoadState<Map<HomeSection, List<Album>>>,
+    onAlbumClick: (Album) -> Unit,
+) {
     when (val current = state) {
         is LoadState.Loading -> LoadingBox()
         is LoadState.Failed -> MessageBox(current.message)

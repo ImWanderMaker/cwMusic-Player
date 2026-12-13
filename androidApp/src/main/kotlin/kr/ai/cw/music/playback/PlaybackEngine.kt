@@ -26,6 +26,12 @@ import kr.ai.cw.music.shared.model.Track
 enum class RepeatMode { OFF, ALL, ONE }
 
 /**
+ * Shuffle cycle order (spec section 3.2, phase 10):
+ * off -> normal shuffle -> smart shuffle -> off.
+ */
+enum class ShuffleMode { OFF, NORMAL, SMART }
+
+/**
  * UI-side playback controller (spec sections 3, 6, 8.3), phase 3.
  *
  * The actual player lives in [PlaybackService] (MediaLibraryService +
@@ -40,12 +46,15 @@ enum class RepeatMode { OFF, ALL, ONE }
  * playing. Stream/cover URLs carry token-auth parameters: they are
  * handed to the player/session only, never logged or persisted.
  *
- * Shuffle is the player's shuffle (current track kept, following
- * order shuffled, original order restored when turned off).
+ * Normal shuffle is the player's shuffle (current track kept,
+ * following order shuffled). Smart shuffle (phase 10) physically
+ * reorders the upcoming items with data.smartShuffleOrder;
+ * turning shuffle off restores the order captured when shuffle
+ * was first enabled. Queue editing (remove / move / clear) and
+ * auto-selected appends (spec 3.2) live here too.
  * Playback-state restore (spec 3.2, phase 9) is [restoreQueue];
  * persistence lives in data.PlaybackStateStore.
- * TODO: smart shuffle (spec 3.2), queue reorder/removal,
- * Gapless tuning.
+ * TODO: Gapless tuning.
  * EQ/ReplayGain live in the service (AudioEffects, phase 6).
  */
 class PlaybackController(context: Context) {
@@ -69,6 +78,15 @@ class PlaybackController(context: Context) {
         private set
     var shuffleEnabled: Boolean by mutableStateOf(false)
         private set
+    var shuffleMode: ShuffleMode by mutableStateOf(ShuffleMode.OFF)
+        private set
+    /** Queue entries added by auto-selection (spec 3.2: 추천곡 구분). */
+    var autoSelectedIds: Set<String> by mutableStateOf(emptySet())
+        private set
+    /** Last play start per track id, for smart shuffle (spec 3.2). */
+    private val lastPlayedAtMs = mutableMapOf<String, Long>()
+    /** Queue order captured when shuffle was enabled, for restore. */
+    private var preShuffleOrder: List<String>? = null
     var repeatMode: RepeatMode by mutableStateOf(RepeatMode.OFF)
         private set
     /** Playback speed 0.5-2x (spec section 3). */
@@ -110,7 +128,12 @@ class PlaybackController(context: Context) {
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) {
             isPlaying = playing
-            if (playing) isRestoredPaused = false
+            if (playing) {
+                isRestoredPaused = false
+                currentTrack?.let {
+                    lastPlayedAtMs[it.id] = System.currentTimeMillis()
+                }
+            }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -127,7 +150,13 @@ class PlaybackController(context: Context) {
         }
 
         override fun onShuffleModeEnabledChanged(enabled: Boolean) {
-            shuffleEnabled = enabled
+            // Player shuffle only drives NORMAL mode; SMART keeps
+            // the player shuffle off and reorders items itself.
+            if (shuffleMode != ShuffleMode.SMART) {
+                shuffleEnabled = enabled
+                shuffleMode =
+                    if (enabled) ShuffleMode.NORMAL else ShuffleMode.OFF
+            }
         }
 
         override fun onRepeatModeChanged(mode: Int) {
@@ -190,7 +219,14 @@ class PlaybackController(context: Context) {
         queue = items.map { mediaItemToTrack(it) }
         currentIndex = if (items.isEmpty()) -1 else player.currentMediaItemIndex
         isPlaying = player.isPlaying
-        shuffleEnabled = player.shuffleModeEnabled
+        if (shuffleMode != ShuffleMode.SMART) {
+            shuffleEnabled = player.shuffleModeEnabled
+            shuffleMode = if (shuffleEnabled) {
+                ShuffleMode.NORMAL
+            } else {
+                ShuffleMode.OFF
+            }
+        }
         repeatMode = player.repeatMode.toRepeatMode()
         playbackSpeed = player.playbackParameters.speed
         refreshDuration()
@@ -219,6 +255,8 @@ class PlaybackController(context: Context) {
         queue = tracks
         currentIndex = start
         isRestoredPaused = false
+        autoSelectedIds = emptySet()
+        preShuffleOrder = null
         val items = tracks.map { trackToMediaItem(it, streamUrl(it), coverUrl(it)) }
         withController { player ->
             player.setMediaItems(items, start, 0L)
@@ -255,6 +293,9 @@ class PlaybackController(context: Context) {
         this.positionMs = startPosition
         durationMs = tracks[start].durationSeconds?.times(1000L) ?: 0L
         shuffleEnabled = shuffle
+        shuffleMode = if (shuffle) ShuffleMode.NORMAL else ShuffleMode.OFF
+        autoSelectedIds = emptySet()
+        preShuffleOrder = null
         repeatMode = repeat
         playbackSpeed = speed.coerceIn(0.5f, 2f)
         val items = tracks.map { trackToMediaItem(it, streamUrl(it), coverUrl(it)) }
@@ -355,12 +396,140 @@ class PlaybackController(context: Context) {
         }
     }
 
-    /** 일반 -> 일반 셔플 toggle (spec 3.2). Smart shuffle is TODO. */
+    /**
+     * Shuffle cycle (spec 3.2, phase 10): off -> normal -> smart
+     * -> off. The current track is always kept. Smart shuffle
+     * reorders only the upcoming items (no outside tracks, no
+     * duplicates in one cycle); turning off restores the order
+     * captured when shuffle was first enabled, with tracks added
+     * meanwhile kept at the end.
+     */
     fun toggleShuffle() {
         isRestoredPaused = false
-        shuffleEnabled = !shuffleEnabled
-        val target = shuffleEnabled
-        withController { player -> player.shuffleModeEnabled = target }
+        when (shuffleMode) {
+            ShuffleMode.OFF -> {
+                preShuffleOrder = queue.map { it.id }
+                shuffleMode = ShuffleMode.NORMAL
+                shuffleEnabled = true
+                withController { player -> player.shuffleModeEnabled = true }
+            }
+            ShuffleMode.NORMAL -> {
+                shuffleMode = ShuffleMode.SMART
+                shuffleEnabled = true
+                val upcoming = queue.drop(currentIndex + 1)
+                val ordered = kr.ai.cw.music.data.smartShuffleOrder(
+                    upcoming = upcoming,
+                    current = currentTrack,
+                    lastPlayedAtMs = lastPlayedAtMs,
+                    nowMs = System.currentTimeMillis(),
+                )
+                withController { player ->
+                    player.shuffleModeEnabled = false
+                }
+                reorderUpcoming(ordered.map { it.id })
+            }
+            ShuffleMode.SMART -> {
+                shuffleMode = ShuffleMode.OFF
+                shuffleEnabled = false
+                val original = preShuffleOrder.orEmpty()
+                preShuffleOrder = null
+                val upcomingIds = queue.drop(currentIndex + 1).map { it.id }
+                val restored = original.filter { it in upcomingIds } +
+                    upcomingIds.filter { it !in original }
+                reorderUpcoming(restored)
+            }
+        }
+    }
+
+    /** Moves upcoming items so their ids follow [targetIds]. */
+    private fun reorderUpcoming(targetIds: List<String>) {
+        val start = currentIndex + 1
+        if (start >= queue.size || targetIds.isEmpty()) return
+        val working = queue.toMutableList()
+        val moves = mutableListOf<Pair<Int, Int>>()
+        targetIds.forEachIndexed { offset, id ->
+            val from = (start + offset until working.size)
+                .firstOrNull { working[it].id == id }
+                ?: return@forEachIndexed
+            val to = start + offset
+            if (from != to) {
+                moves += from to to
+                working.add(to, working.removeAt(from))
+            }
+        }
+        if (moves.isEmpty()) return
+        queue = working
+        withController { player ->
+            moves.forEach { (from, to) -> player.moveMediaItem(from, to) }
+        }
+    }
+
+    /** Removes one queue entry (spec UI-07, phase 10). */
+    fun removeFromQueue(index: Int) {
+        if (index !in queue.indices) return
+        isRestoredPaused = false
+        if (queue.size == 1) {
+            stop()
+            return
+        }
+        val removed = queue[index]
+        queue = queue.toMutableList().apply { removeAt(index) }
+        autoSelectedIds = autoSelectedIds - removed.id
+        currentIndex = when {
+            index < currentIndex -> currentIndex - 1
+            index == currentIndex && currentIndex > queue.lastIndex ->
+                queue.lastIndex
+            else -> currentIndex
+        }
+        withController { player -> player.removeMediaItem(index) }
+    }
+
+    /**
+     * Moves one queue entry by [delta] positions (up/down buttons;
+     * drag reorder is a later phase). No-op at the edges.
+     */
+    fun moveInQueue(index: Int, delta: Int) {
+        val target = index + delta
+        if (index !in queue.indices || target !in queue.indices) return
+        isRestoredPaused = false
+        queue = queue.toMutableList().apply {
+            add(target, removeAt(index))
+        }
+        currentIndex = when (currentIndex) {
+            index -> target
+            target -> index
+            else -> currentIndex
+        }
+        withController { player -> player.moveMediaItem(index, target) }
+    }
+
+    /** Clears the whole queue and stops playback (spec UI-07). */
+    fun clearQueue() {
+        stop()
+    }
+
+    /**
+     * Appends auto-selected tracks (spec 3.2, phase 10), marked
+     * in [autoSelectedIds] so the queue screen can distinguish
+     * 추천곡 from user-queued tracks. Manually queued tracks are
+     * always inserted before these (playNext/playLast semantics
+     * are unchanged; auto tracks only ever append at the end).
+     */
+    fun appendAutoSelected(
+        tracks: List<Track>,
+        streamUrl: (Track) -> String,
+        coverUrl: (Track) -> String? = { null },
+    ) {
+        val fresh = tracks.filter { candidate ->
+            queue.none { it.id == candidate.id }
+        }
+        if (fresh.isEmpty()) return
+        queue = queue + fresh
+        autoSelectedIds = autoSelectedIds + fresh.map { it.id }
+        val items = fresh.map {
+            trackToMediaItem(it, streamUrl(it), coverUrl(it))
+        }
+        withController { player -> player.addMediaItems(items) }
     }
 
     /** 반복 끔 -> 전체 -> 한곡 -> 끔 (spec 3.2). */
@@ -473,6 +642,10 @@ class PlaybackController(context: Context) {
 
     fun stop() {
         isRestoredPaused = false
+        autoSelectedIds = emptySet()
+        preShuffleOrder = null
+        shuffleMode = ShuffleMode.OFF
+        shuffleEnabled = false
         queue = emptyList()
         currentIndex = -1
         isPlaying = false
@@ -543,6 +716,10 @@ with(track) {
         putInt(TrackExtras.KEY_TRACK_NUMBER, trackNumber ?: -1)
         putString(TrackExtras.KEY_COVER_ART_ID, coverArtId)
         putBoolean(TrackExtras.KEY_STARRED, starred)
+        putString(TrackExtras.KEY_ARTIST_ID, artistId)
+        putString(TrackExtras.KEY_GENRE, genre)
+        putInt(TrackExtras.KEY_YEAR, year ?: -1)
+        putInt(TrackExtras.KEY_PLAY_COUNT, playCount ?: -1)
         putDouble(TrackExtras.KEY_RG_TRACK, replayGainTrackDb ?: Double.NaN)
         putDouble(TrackExtras.KEY_RG_ALBUM, replayGainAlbumDb ?: Double.NaN)
         putDouble(TrackExtras.KEY_RG_TRACK_PEAK, replayGainTrackPeak ?: Double.NaN)
@@ -578,6 +755,8 @@ internal fun mediaItemToTrack(item: MediaItem): Track {
     val extras = metadata.extras
     val duration = extras?.getLong(TrackExtras.KEY_DURATION_SECONDS, -1L) ?: -1L
     val number = extras?.getInt(TrackExtras.KEY_TRACK_NUMBER, -1) ?: -1
+    val year = extras?.getInt(TrackExtras.KEY_YEAR, -1) ?: -1
+    val plays = extras?.getInt(TrackExtras.KEY_PLAY_COUNT, -1) ?: -1
     return Track(
         id = extras?.getString(TrackExtras.KEY_ID) ?: item.mediaId,
         title = extras?.getString(TrackExtras.KEY_TITLE)
@@ -593,6 +772,10 @@ internal fun mediaItemToTrack(item: MediaItem): Track {
         trackNumber = if (number >= 0) number else null,
         coverArtId = extras?.getString(TrackExtras.KEY_COVER_ART_ID),
         starred = extras?.getBoolean(TrackExtras.KEY_STARRED, false) ?: false,
+        artistId = extras?.getString(TrackExtras.KEY_ARTIST_ID),
+        genre = extras?.getString(TrackExtras.KEY_GENRE),
+        year = if (year >= 0) year else null,
+        playCount = if (plays >= 0) plays else null,
         replayGainTrackDb = extras?.getDouble(TrackExtras.KEY_RG_TRACK)
             ?.takeUnless { it.isNaN() },
         replayGainAlbumDb = extras?.getDouble(TrackExtras.KEY_RG_ALBUM)
@@ -616,6 +799,10 @@ internal object TrackExtras {
     const val KEY_TRACK_NUMBER = "kr.ai.cw.music.TRACK_NUMBER"
     const val KEY_COVER_ART_ID = "kr.ai.cw.music.COVER_ART_ID"
     const val KEY_STARRED = "kr.ai.cw.music.STARRED"
+    const val KEY_ARTIST_ID = "kr.ai.cw.music.ARTIST_ID"
+    const val KEY_GENRE = "kr.ai.cw.music.GENRE"
+    const val KEY_YEAR = "kr.ai.cw.music.YEAR"
+    const val KEY_PLAY_COUNT = "kr.ai.cw.music.PLAY_COUNT"
     const val KEY_RG_TRACK = "kr.ai.cw.music.RG_TRACK_DB"
     const val KEY_RG_ALBUM = "kr.ai.cw.music.RG_ALBUM_DB"
     const val KEY_RG_TRACK_PEAK = "kr.ai.cw.music.RG_TRACK_PEAK"

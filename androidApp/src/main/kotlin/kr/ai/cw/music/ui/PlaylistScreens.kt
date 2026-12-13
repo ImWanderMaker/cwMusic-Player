@@ -42,10 +42,11 @@ import kr.ai.cw.music.shared.model.Track
 import kr.ai.cw.music.shared.navidrome.NavidromeResult
 
 /**
- * Playlist tab (spec section 7 / UI-09, phase 4 subset): list, create,
- * rename, delete. Cover is the server cover or first-track cover
- * placeholder; the 4-cover collage, tabs (전체/내/공개), sorting,
- * search, pinning and cover upload are later phases.
+ * Playlist tab (spec section 7 / UI-09): list, create, rename,
+ * delete. Cover is the server cover, or a 4-cover collage of
+ * distinct album covers when the server has none (phase 10).
+ * Tabs (전체/내/공개), sorting, search, pinning and cover upload
+ * are later phases.
  * Every mutation is followed by a server re-query (spec section 7).
  */
 @Composable
@@ -100,8 +101,8 @@ fun PlaylistsScreen(
             else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(current, key = { it.id }) { playlist ->
                     PlaylistRow(
+                        session = session,
                         playlist = playlist,
-                        coverUrl = session.coverUrl(playlist.coverArtId),
                         onClick = { onPlaylistClick(playlist) },
                         onRename = { renameTarget = playlist },
                         onDelete = { deleteTarget = playlist },
@@ -181,12 +182,28 @@ fun PlaylistsScreen(
 
 @Composable
 private fun PlaylistRow(
+    session: Session,
     playlist: Playlist,
-    coverUrl: String?,
     onClick: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    // Collage source (spec UI-09): only fetched when the server
+    // has no cover for this playlist, once per playlist version.
+    var collageUrls by remember(session, playlist.id, playlist.changed) {
+        mutableStateOf<List<String?>>(emptyList())
+    }
+    LaunchedEffect(session, playlist.id, playlist.changed) {
+        if (playlist.coverArtId == null && collageUrls.isEmpty()) {
+            val result = session.client.getPlaylist(
+                session.server, session.credentials, playlist.id,
+            )
+            if (result is NavidromeResult.Success) {
+                collageUrls = collageCoverArtIds(result.value.tracks)
+                    .map { session.coverUrl(it, sizePx = 150) }
+            }
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -194,9 +211,11 @@ private fun PlaylistRow(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // TODO(phase 5): 4-cover collage when the server has no cover
-        // (spec UI-09); server cover / placeholder for now.
-        CoverImage(coverUrl = coverUrl, label = playlist.name)
+        PlaylistCoverImage(
+            serverCoverUrl = session.coverUrl(playlist.coverArtId),
+            collageCoverUrls = collageUrls,
+            label = playlist.name,
+        )
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -307,7 +326,27 @@ fun PlaylistDetailScreen(
             current == null && error == null -> LoadingBox()
             current == null -> MessageBox(stringResource(R.string.playlists_load_failed))
             else -> {
-                SectionTitle(current.playlist.name)
+                Row(
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp, vertical = 8.dp,
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlaylistCoverImage(
+                        serverCoverUrl = session.coverUrl(
+                            current.playlist.coverArtId, sizePx = 300,
+                        ),
+                        collageCoverUrls = collageCoverArtIds(current.tracks)
+                            .map { session.coverUrl(it, sizePx = 150) },
+                        label = current.playlist.name,
+                        size = 96.dp,
+                    )
+                    Text(
+                        text = current.playlist.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(start = 16.dp),
+                    )
+                }
                 val subtitle = listOfNotNull(
                     current.playlist.owner,
                     stringResource(R.string.common_song_count, current.tracks.size),
