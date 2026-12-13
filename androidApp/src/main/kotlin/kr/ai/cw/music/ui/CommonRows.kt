@@ -6,7 +6,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,11 +18,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,7 +99,9 @@ fun CoverImage(
 ) {
     Box(
         modifier = modifier
-            .size(size)
+            .then(
+                if (size > 0.dp) Modifier.size(size) else Modifier,
+            )
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
@@ -225,11 +233,12 @@ fun ArtistRow(artist: Artist, coverUrl: String?, onClick: () -> Unit) {
 }
 
 /**
- * Track overflow menu actions (spec 3.2 / UI-11 subset).
- * [onAddToPlaylist] / [onToggleDownload] null hides the item
- * (e.g. offline mode blocks playlist edits, spec 4.3).
+ * Track overflow menu actions (spec UI-11). A null callback hides
+ * its item (e.g. offline mode blocks playlist edits, rating and
+ * sharing, spec 4.3/UI-11). [rating] is the effective user rating
+ * shown in the rating dialog; [onRate] receives 0..5 (0 clears).
  */
-class TrackMenuActions(
+data class TrackMenuActions(
     val onPlayNow: () -> Unit,
     val onPlayNext: () -> Unit,
     val onPlayLast: () -> Unit,
@@ -237,15 +246,252 @@ class TrackMenuActions(
     val isDownloaded: Boolean = false,
     val onToggleDownload: (() -> Unit)? = null,
     val onRemoveFromPlaylist: (() -> Unit)? = null,
+    val isStarred: Boolean = false,
+    val onToggleStar: (() -> Unit)? = null,
+    val rating: Int? = null,
+    val onRate: ((Int) -> Unit)? = null,
+    val onShare: (() -> Unit)? = null,
+    val onDetails: (() -> Unit)? = null,
+    val onGoArtist: (() -> Unit)? = null,
+    val onGoAlbum: (() -> Unit)? = null,
+    val onRelated: (() -> Unit)? = null,
+    val onSelect: (() -> Unit)? = null,
 )
+
+/** Five tappable stars (spec section 7); [rating] null/0 = none. */
+@Composable
+fun RatingStars(
+    rating: Int?,
+    enabled: Boolean = true,
+    onRate: ((Int) -> Unit)? = null,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        for (star in 1..5) {
+            val filled = (rating ?: 0) >= star
+            val label = stringResource(R.string.a11y_rating, star)
+            Text(
+                text = if (filled) "★" else "☆",
+                style = MaterialTheme.typography.titleLarge,
+                color = if (filled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier
+                    .sizeIn(minWidth = 40.dp, minHeight = 48.dp)
+                    .then(
+                        if (enabled && onRate != null) {
+                            Modifier.clickable { onRate(star) }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .semantics { contentDescription = label }
+                    .padding(horizontal = 2.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** Rating picker dialog with a clear action (spec section 7). */
+@Composable
+fun RatingDialog(
+    title: String,
+    rating: Int?,
+    onDismiss: () -> Unit,
+    onRate: (Int) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.rating_title)) },
+        text = {
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                RatingStars(rating = rating, onRate = { star ->
+                    onRate(star)
+                    onDismiss()
+                })
+                if ((rating ?: 0) > 0) {
+                    TextButton(onClick = {
+                        onRate(0)
+                        onDismiss()
+                    }) { Text(stringResource(R.string.rating_clear)) }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        },
+    )
+}
+
+/**
+ * Multi-select action bar (spec section 7): shown above a list
+ * while selecting. Null callbacks hide their action.
+ */
+@Composable
+fun MultiSelectBar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    onToggleAll: () -> Unit,
+    onDownload: (() -> Unit)? = null,
+    onAddToPlaylist: (() -> Unit)? = null,
+    onFavorite: (() -> Unit)? = null,
+    onPlayNext: (() -> Unit)? = null,
+    onPlayLast: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    onDone: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(
+                    R.string.common_selected_count, selectedCount,
+                ),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onToggleAll) {
+                Text(
+                    stringResource(
+                        if (allSelected) {
+                            R.string.common_deselect_all
+                        } else {
+                            R.string.common_select_all
+                        },
+                    ),
+                )
+            }
+            TextButton(onClick = onDone) {
+                Text(stringResource(R.string.multi_done))
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+        ) {
+            val enabled = selectedCount > 0
+            onDownload?.let { action ->
+                TextButton(onClick = action, enabled = enabled) {
+                    Text(stringResource(R.string.multi_download))
+                }
+            }
+            onAddToPlaylist?.let { action ->
+                TextButton(onClick = action, enabled = enabled) {
+                    Text(stringResource(R.string.multi_add_playlist))
+                }
+            }
+            onFavorite?.let { action ->
+                TextButton(onClick = action, enabled = enabled) {
+                    Text(stringResource(R.string.multi_favorite))
+                }
+            }
+            onPlayNext?.let { action ->
+                TextButton(onClick = action, enabled = enabled) {
+                    Text(stringResource(R.string.multi_play_next))
+                }
+            }
+            onPlayLast?.let { action ->
+                TextButton(onClick = action, enabled = enabled) {
+                    Text(stringResource(R.string.multi_play_last))
+                }
+            }
+            onRemove?.let { action ->
+                TextButton(onClick = action, enabled = enabled) {
+                    Text(stringResource(R.string.playlists_remove_selected))
+                }
+            }
+        }
+    }
+}
+
+/** Grid cell for albums (spec section 7 list/grid toggle). */
+@Composable
+fun AlbumGridCell(album: Album, coverUrl: String?, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+    ) {
+        CoverImage(
+            coverUrl = coverUrl,
+            label = album.name,
+            size = 140.dp,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = album.name,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        val subtitle = listOfNotNull(
+            album.artist,
+            album.year?.toString(),
+        ).joinToString(" · ")
+        if (subtitle.isNotEmpty()) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Grid cell for artists (spec section 7 list/grid toggle). */
+@Composable
+fun ArtistGridCell(artist: Artist, coverUrl: String?, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        CoverImage(
+            coverUrl = coverUrl,
+            label = artist.name,
+            size = 120.dp,
+        )
+        Text(
+            text = artist.name,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        artist.albumCount?.let { count ->
+            Text(
+                text = stringResource(R.string.common_album_count, count),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
 
 /**
  * Track row (spec UI-05 shape: title + duration, artist · album).
- * [onToggleStar] null hides the heart; [menuActions] null hides ⋮.
+ * Long-press opens the same UI-11 menu as ⋮. In selection mode a
+ * checkbox replaces the heart/menu and tapping toggles selection.
  * Downloaded tracks show a ⬇ marker (spec 4.1).
- * TODO(phase 5): full UI-11 bottom panel (rating, artist/album
- * jump, share, details).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackRow(
     track: Track,
@@ -255,14 +501,54 @@ fun TrackRow(
     onToggleStar: (() -> Unit)? = null,
     menuActions: TrackMenuActions? = null,
     isDownloaded: Boolean = false,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    var showRating by remember { mutableStateOf(false) }
+    // Local heart state so the row reacts immediately; the owning
+    // screen still persists to the server and reports failures.
+    var starred by remember(track.id, track.starred, menuActions?.isStarred) {
+        mutableStateOf(menuActions?.isStarred ?: track.starred)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = {
+                    if (selectionMode) {
+                        onToggleSelect?.invoke()
+                    } else {
+                        onClick()
+                    }
+                },
+                onLongClick = {
+                    if (!selectionMode && menuActions != null) {
+                        menuExpanded = true
+                    }
+                },
+            )
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selectionMode) {
+            val selectLabel = stringResource(
+                if (selected) R.string.a11y_selected else R.string.a11y_select,
+            )
+            Text(
+                text = if (selected) "☑" else "☐",
+                style = MaterialTheme.typography.titleLarge,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier
+                    .padding(end = 12.dp)
+                    .semantics { contentDescription = selectLabel },
+            )
+        }
         CoverImage(coverUrl = coverUrl, label = track.album ?: track.title)
         Column(
             modifier = Modifier
@@ -291,13 +577,22 @@ fun TrackRow(
                     )
                 }
             }
-            val subtitle = listOfNotNull(track.artist, track.album).joinToString(" · ")
+            val subtitle = listOfNotNull(track.artist, track.album)
+                .joinToString(" · ")
             if (subtitle.isNotEmpty()) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val rating = menuActions?.rating ?: track.rating
+            if ((rating ?: 0) > 0) {
+                Text(
+                    text = "★".repeat(rating ?: 0),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -312,33 +607,37 @@ fun TrackRow(
                     .semantics { contentDescription = downloadedLabel },
             )
         }
-        if (onToggleStar != null) {
+        if (!selectionMode && (onToggleStar != null ||
+                menuActions?.onToggleStar != null)
+        ) {
             val favoriteLabel = stringResource(
-                if (track.starred) {
+                if (starred) {
                     R.string.a11y_favorite_remove
                 } else {
                     R.string.a11y_favorite_add
                 },
             )
             Text(
-                text = if (track.starred) "♥" else "♡",
+                text = if (starred) "♥" else "♡",
                 style = MaterialTheme.typography.titleMedium,
-                color = if (track.starred) {
+                color = if (starred) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 modifier = Modifier
                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .clickable(onClick = onToggleStar)
-                    .semantics {
-                        contentDescription = favoriteLabel
+                    .clickable {
+                        starred = !starred
+                        val action = onToggleStar
+                            ?: menuActions?.onToggleStar
+                        action?.invoke()
                     }
+                    .semantics { contentDescription = favoriteLabel }
                     .padding(8.dp),
             )
         }
-        if (menuActions != null) {
-            var expanded by remember { mutableStateOf(false) }
+        if (!selectionMode && menuActions != null) {
             Box {
                 val menuLabel = stringResource(R.string.a11y_track_menu)
                 Text(
@@ -347,72 +646,154 @@ fun TrackRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .clickable { expanded = true }
+                        .clickable { menuExpanded = true }
                         .semantics { contentDescription = menuLabel }
                         .padding(8.dp),
                 )
-                DropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_play_now)) },
-                        onClick = {
-                            expanded = false
-                            menuActions.onPlayNow()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_play_next)) },
-                        onClick = {
-                            expanded = false
-                            menuActions.onPlayNext()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_play_last)) },
-                        onClick = {
-                            expanded = false
-                            menuActions.onPlayLast()
-                        },
-                    )
-                    menuActions.onAddToPlaylist?.let { addToPlaylist ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.menu_add_to_playlist)) },
-                            onClick = {
-                                expanded = false
-                                addToPlaylist()
-                            },
-                        )
-                    }
-                    menuActions.onToggleDownload?.let { toggleDownload ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (menuActions.isDownloaded) {
-                                        stringResource(R.string.menu_delete_download)
-                                    } else {
-                                        stringResource(R.string.menu_download)
-                                    },
-                                )
-                            },
-                            onClick = {
-                                expanded = false
-                                toggleDownload()
-                            },
-                        )
-                    }
-                    menuActions.onRemoveFromPlaylist?.let { remove ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.menu_remove_from_playlist)) },
-                            onClick = {
-                                expanded = false
-                                remove()
-                            },
-                        )
-                    }
-                }
+                TrackMenu(
+                    actions = menuActions,
+                    starred = starred,
+                    expanded = menuExpanded,
+                    onDismiss = { menuExpanded = false },
+                    onRatingRequest = { showRating = true },
+                    onStarToggled = { starred = !starred },
+                )
             }
+        }
+    }
+    if (showRating && menuActions?.onRate != null) {
+        RatingDialog(
+            title = track.title,
+            rating = menuActions.rating ?: track.rating,
+            onDismiss = { showRating = false },
+            onRate = { rating -> menuActions.onRate.invoke(rating) },
+        )
+    }
+}
+
+@Composable
+private fun TrackMenu(
+    actions: TrackMenuActions,
+    starred: Boolean,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onRatingRequest: () -> Unit,
+    onStarToggled: () -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.menu_play_now)) },
+            onClick = { onDismiss(); actions.onPlayNow() },
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.menu_play_next)) },
+            onClick = { onDismiss(); actions.onPlayNext() },
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.menu_play_last)) },
+            onClick = { onDismiss(); actions.onPlayLast() },
+        )
+        actions.onAddToPlaylist?.let { action ->
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.menu_add_to_playlist)) },
+                onClick = { onDismiss(); action() },
+            )
+        }
+        actions.onToggleStar?.let { action ->
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        stringResource(
+                            if (starred) {
+                                R.string.menu_favorite_remove
+                            } else {
+                                R.string.menu_favorite_add
+                            },
+                        ),
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onStarToggled()
+                    action()
+                },
+            )
+        }
+        if (actions.onRate != null) {
+            DropdownMenuItem(
+                text = {
+                    val rating = actions.rating ?: 0
+                    Text(
+                        stringResource(R.string.menu_rating) +
+                            if (rating > 0) {
+                                "  " + "★".repeat(rating)
+                            } else {
+                                ""
+                            },
+                    )
+                },
+                onClick = { onDismiss(); onRatingRequest() },
+            )
+        }
+        actions.onToggleDownload?.let { action ->
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        stringResource(
+                            if (actions.isDownloaded) {
+                                R.string.menu_delete_download
+                            } else {
+                                R.string.menu_download
+                            },
+                        ),
+                    )
+                },
+                onClick = { onDismiss(); action() },
+            )
+        }
+        actions.onGoArtist?.let { action ->
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.menu_go_artist)) },
+                onClick = { onDismiss(); action() },
+            )
+        }
+        actions.onGoAlbum?.let { action ->
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.menu_go_album)) },
+                onClick = { onDismiss(); action() },
+            )
+        }
+        actions.onRelated?.let { action ->
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.menu_related)) },
+                onClick = { onDismiss(); action() },
+            )
+        }
+        actions.onShare?.let { action ->
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.menu_share)) },
+                onClick = { onDismiss(); action() },
+            )
+        }
+        actions.onDetails?.let { action ->
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.menu_details)) },
+                onClick = { onDismiss(); action() },
+            )
+        }
+        actions.onSelect?.let { action ->
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.menu_select)) },
+                onClick = { onDismiss(); action() },
+            )
+        }
+        actions.onRemoveFromPlaylist?.let { action ->
+            DropdownMenuItem(
+                text = {
+                    Text(stringResource(R.string.menu_remove_from_playlist))
+                },
+                onClick = { onDismiss(); action() },
+            )
         }
     }
 }

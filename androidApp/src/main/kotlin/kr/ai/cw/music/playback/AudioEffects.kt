@@ -28,8 +28,8 @@ import kr.ai.cw.music.shared.model.selectReplayGainPeak
  *   10-band +/-12 dB as the spec says.
  * - Some devices/ROMs have no Equalizer or ignore it for some
  *   outputs; failures are swallowed and playback continues plain.
- * - Output-device-specific automatic presets are TODO: the one
- *   stored setting applies to every output.
+ * - Output-device presets are resolved by the service before
+ *   calling apply(); this class just applies what it is given.
  *
  * Overall gain (EQ preamp + ReplayGain - clipping-prevention
  * offset) is applied with player volume for attenuation and a
@@ -52,10 +52,11 @@ class AudioEffects(private val player: ExoPlayer) {
         settings: AudioSettings,
         track: Track?,
         albumSequential: Boolean,
+        userVolume: Float = 1f,
     ) {
         ensureEffects()
         applyEqualizer(settings)
-        applyGain(settings, track, albumSequential)
+        applyGain(settings, track, albumSequential, userVolume)
     }
 
     fun release() {
@@ -134,6 +135,7 @@ class AudioEffects(private val player: ExoPlayer) {
         settings: AudioSettings,
         track: Track?,
         albumSequential: Boolean,
+        userVolume: Float,
     ) {
         val replayGainDb = if (track == null) {
             null
@@ -159,10 +161,12 @@ class AudioEffects(private val player: ExoPlayer) {
         try {
             if (totalDb <= 0.0) {
                 loudness?.enabled = false
-                player.volume = 10.0.pow(totalDb / 20.0).toFloat()
+                // User slider volume multiplies the gain stage.
+                player.volume = (userVolume *
+                    10.0.pow(totalDb / 20.0).toFloat())
                     .coerceIn(0f, 1f)
             } else {
-                player.volume = 1f
+                player.volume = userVolume.coerceIn(0f, 1f)
                 val enhancer = loudness
                 if (enhancer != null) {
                     enhancer.setTargetGain((totalDb * 100.0).toInt())

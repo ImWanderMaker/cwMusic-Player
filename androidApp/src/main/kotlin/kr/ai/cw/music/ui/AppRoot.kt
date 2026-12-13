@@ -1,6 +1,36 @@
 package kr.ai.cw.music.ui
 
 import kr.ai.cw.music.R
+import kr.ai.cw.music.playback.PlaybackService
+import kr.ai.cw.music.data.StartScreen
+import kr.ai.cw.music.data.RoamingPolicy
+import kr.ai.cw.music.data.OrientationLock
+import kr.ai.cw.music.data.NetworkPolicy
+import kr.ai.cw.music.data.NetworkKind
+import kr.ai.cw.music.data.DownloadNetworkPolicy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.RepeatMode as AnimationRepeatMode
+import androidx.compose.animation.core.LinearEasing
+import android.view.WindowManager
+import android.content.pm.ActivityInfo
+import android.content.Intent
+import android.app.Activity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.res.stringResource
@@ -30,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kr.ai.cw.music.data.AccountStore
 import kr.ai.cw.music.data.AccentPreset
 import kr.ai.cw.music.data.PendingScrobble
@@ -44,6 +76,7 @@ import kr.ai.cw.music.data.PlaybackStateStore
 import kr.ai.cw.music.data.SavedPlaybackState
 import kr.ai.cw.music.data.ThemeMode
 import kr.ai.cw.music.data.DownloadManager
+import kr.ai.cw.music.data.LibraryPrefs
 import kr.ai.cw.music.data.SavedAccount
 import kr.ai.cw.music.data.AudioSettings
 import kr.ai.cw.music.data.Backup
@@ -51,11 +84,26 @@ import kr.ai.cw.music.data.DownloadLocation
 import kr.ai.cw.music.data.defaultHomeSections
 import kr.ai.cw.music.data.SettingsStore
 import kr.ai.cw.music.data.UserEqPreset
+import kr.ai.cw.music.data.AppLanguage
+import kr.ai.cw.music.data.DataReset
+import kr.ai.cw.music.data.DiagnosticsLog
+import kr.ai.cw.music.data.EndPolicy
+import kr.ai.cw.music.data.LibrarySyncStatus
+import kr.ai.cw.music.data.LibrarySyncStore
+import kr.ai.cw.music.data.MultiDeviceMode
+import kr.ai.cw.music.data.ServerFailurePolicy
+import kr.ai.cw.music.data.UpdateChecker
+import kr.ai.cw.music.data.UpdateCheckResult
+import kr.ai.cw.music.data.buildDiagnosticsZip
+import kr.ai.cw.music.data.settingsSummary
+import kr.ai.cw.music.data.syncLibrary
+import kr.ai.cw.music.data.toAppError
 import kr.ai.cw.music.playback.PlaybackController
 import kr.ai.cw.music.shared.model.Album
 import kr.ai.cw.music.shared.model.Artist
 import kr.ai.cw.music.shared.model.Playlist
 import kr.ai.cw.music.shared.model.Track
+import kr.ai.cw.music.shared.model.UserRoles
 import kr.ai.cw.music.shared.navidrome.NavidromeResult
 import kr.ai.cw.music.shared.navidrome.createNavidromeClient
 
@@ -72,6 +120,7 @@ private sealed interface Detail {
     data class AlbumDetail(val album: Album) : Detail
     data class ArtistDetail(val artist: Artist) : Detail
     data class PlaylistDetail(val playlist: Playlist) : Detail
+    data class GenreDetail(val genre: String) : Detail
 }
 
 /**
@@ -82,12 +131,19 @@ private sealed interface Detail {
  * from queue -> full player -> detail stack -> tabs.
  */
 @Composable
-fun AppRoot() {
+fun AppRoot(openPlayerOnStart: Boolean = false) {
     val context = LocalContext.current
     val settingsStore = remember { SettingsStore(context) }
     var themeMode by remember { mutableStateOf(settingsStore.themeMode) }
     var accentPreset by remember { mutableStateOf(settingsStore.accentPreset) }
-    CwMusicTheme(themeMode = themeMode, accentPreset = accentPreset) {
+    var customAccentArgb by remember {
+        mutableStateOf(settingsStore.customAccentArgb)
+    }
+    CwMusicTheme(
+        themeMode = themeMode,
+        accentPreset = accentPreset,
+        customAccentArgb = customAccentArgb,
+    ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
@@ -103,7 +159,16 @@ fun AppRoot() {
                 onAccentPresetChange = { preset ->
                     accentPreset = preset
                     settingsStore.accentPreset = preset
+                    // Last applied wins (spec UI-17).
+                    customAccentArgb = -1L
+                    settingsStore.customAccentArgb = -1L
                 },
+                customAccentArgb = customAccentArgb,
+                onCustomAccentChange = { argb ->
+                    customAccentArgb = argb
+                    settingsStore.customAccentArgb = argb
+                },
+                openPlayerOnStart = openPlayerOnStart,
             )
         }
     }
@@ -116,6 +181,9 @@ private fun AppContent(
     onThemeModeChange: (ThemeMode) -> Unit,
     accentPreset: AccentPreset,
     onAccentPresetChange: (AccentPreset) -> Unit,
+    customAccentArgb: Long,
+    onCustomAccentChange: (Long) -> Unit,
+    openPlayerOnStart: Boolean = false,
 ) {
     val context = LocalContext.current
     val accountStore = remember { AccountStore(context) }
@@ -134,8 +202,59 @@ private fun AppContent(
     var account by remember { mutableStateOf<SavedAccount?>(accountStore.load()) }
     var addingAccount by remember { mutableStateOf(false) }
     var showAccountPanel by remember { mutableStateOf(false) }
-    var streamQualityKbps by remember {
-        mutableStateOf(settingsStore.streamQualityKbps)
+    var wifiQualityKbps by remember {
+        mutableStateOf(settingsStore.wifiQualityKbps)
+    }
+    var mobileQualityKbps by remember {
+        mutableStateOf(settingsStore.mobileQualityKbps)
+    }
+    var roamingPolicy by remember {
+        mutableStateOf(settingsStore.roamingPolicy)
+    }
+    var downloadNetworkPolicy by remember {
+        mutableStateOf(settingsStore.downloadNetworkPolicy)
+    }
+    var concurrentDownloads by remember {
+        mutableStateOf(settingsStore.concurrentDownloads)
+    }
+    var downloadSafTreeUri by remember {
+        mutableStateOf(settingsStore.downloadSafTreeUri)
+    }
+    var keepScreenOn by remember {
+        mutableStateOf(settingsStore.keepScreenOn)
+    }
+    var orientationLock by remember {
+        mutableStateOf(settingsStore.orientationLock)
+    }
+    var startScreen by remember {
+        mutableStateOf(settingsStore.startScreen)
+    }
+    var doubleTapFavorite by remember {
+        mutableStateOf(settingsStore.doubleTapFavorite)
+    }
+    var previousAlways by remember {
+        mutableStateOf(settingsStore.previousAlways)
+    }
+    var lyricsFontScale by remember {
+        mutableStateOf(settingsStore.lyricsFontScale)
+    }
+    var lyricsSyncOffsetMs by remember {
+        mutableStateOf(settingsStore.lyricsSyncOffsetMs)
+    }
+    var networkKind by remember {
+        mutableStateOf(NetworkPolicy.currentKind(context))
+    }
+    // Start animation / initial sync (spec UI-18): shown only
+    // while initializing, never for a forced duration.
+    var initializing by remember { mutableStateOf(true) }
+    var showSyncBanner by remember {
+        mutableStateOf(!settingsStore.initialSyncDone)
+    }
+    var pendingDownloadChoice by remember {
+        mutableStateOf<List<Track>?>(null)
+    }
+    var confirmDeleteDownload by remember {
+        mutableStateOf<Track?>(null)
     }
     var audioSettings by remember {
         mutableStateOf(settingsStore.audioSettings)
@@ -143,9 +262,25 @@ private fun AppContent(
     var userEqPresets by remember {
         mutableStateOf(settingsStore.userEqPresets())
     }
-    var tab by remember { mutableStateOf(Tab.HOME) }
+    var eqDevicePresets by remember {
+        mutableStateOf(settingsStore.eqDevicePresets())
+    }
+    var tab by remember {
+        mutableStateOf(
+            when (settingsStore.startScreen) {
+                StartScreen.LAST -> Tab.entries.firstOrNull {
+                    it.name == settingsStore.lastTabName
+                } ?: Tab.HOME
+                StartScreen.HOME -> Tab.HOME
+                StartScreen.SEARCH -> Tab.SEARCH
+                StartScreen.LIBRARY -> Tab.LIBRARY
+                StartScreen.PLAYLISTS -> Tab.PLAYLISTS
+                StartScreen.DOWNLOADS -> Tab.DOWNLOADS
+            },
+        )
+    }
     var detailStack by remember { mutableStateOf<List<Detail>>(emptyList()) }
-    var showPlayer by remember { mutableStateOf(false) }
+    var showPlayer by remember { mutableStateOf(openPlayerOnStart) }
     var showQueue by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     // Manual offline mode persists across relaunch (spec 4.3).
@@ -168,10 +303,65 @@ private fun AppContent(
     var autoSelectEnabled by remember {
         mutableStateOf(settingsStore.autoSelectEnabled)
     }
+    var gaplessEnabled by remember {
+        mutableStateOf(settingsStore.gaplessEnabled)
+    }
+    var endPolicy by remember { mutableStateOf(settingsStore.endPolicy) }
+    var repeatDefault by remember {
+        mutableStateOf(settingsStore.repeatDefault)
+    }
+    var shuffleDefault by remember {
+        mutableStateOf(settingsStore.shuffleDefault)
+    }
+    var serverFailurePolicy by remember {
+        mutableStateOf(settingsStore.serverFailurePolicy)
+    }
+    var appLanguage by remember {
+        mutableStateOf(settingsStore.appLanguage)
+    }
+    var multiMode by remember {
+        mutableStateOf(settingsStore.multiDeviceMode)
+    }
+    var connectServerUrl by remember {
+        mutableStateOf(settingsStore.connectServerUrl)
+    }
+    var deviceName by remember {
+        mutableStateOf(settingsStore.deviceName)
+    }
+    var updateNotifyEnabled by remember {
+        mutableStateOf(settingsStore.updateNotifyEnabled)
+    }
+    var tvScreensaverEnabled by remember {
+        mutableStateOf(settingsStore.tvScreensaverEnabled)
+    }
+    var tvScreensaverMinutes by remember {
+        mutableStateOf(settingsStore.tvScreensaverMinutes)
+    }
+    var libraryStatus by remember {
+        mutableStateOf(LibrarySyncStatus())
+    }
+    var syncProgressCount by remember { mutableStateOf(0) }
+    var defaultsApplied by remember { mutableStateOf(false) }
+    var askOfflineSwitch by remember { mutableStateOf(false) }
+    var autoOfflineActive by remember { mutableStateOf(false) }
     // Mini player closed (spec UI-03): the continue-listening
     // card replaces it on home; mutually exclusive.
     var miniPlayerDismissed by remember { mutableStateOf(false) }
-    var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    var addToPlaylistTracks by remember {
+        mutableStateOf<List<Track>?>(null)
+    }
+    var shareRequest by remember { mutableStateOf<ShareRequest?>(null) }
+    var detailsTrack by remember { mutableStateOf<Track?>(null) }
+    // Session-local rating/star overrides so menus reflect changes
+    // made from any screen before the next server re-query.
+    var ratingOverrides by remember {
+        mutableStateOf<Map<String, Int?>>(emptyMap())
+    }
+    var starredOverrides by remember {
+        mutableStateOf<Map<String, Boolean>>(emptyMap())
+    }
+    val libraryPrefs = remember { LibraryPrefs(context) }
+    val uiScope = rememberCoroutineScope()
     // Account whose saved playback state has been restored (or
     // found unnecessary because the service already has a queue).
     // Saving is disabled until then so an empty start-up queue can
@@ -195,6 +385,60 @@ private fun AppContent(
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    // Network changes drive quality/download policy (3.1/4.2).
+    DisposableEffect(context) {
+        val unregister = NetworkPolicy.observe(context) {
+            val kind = NetworkPolicy.currentKind(context)
+            // Callback arrives on a binder thread.
+            android.os.Handler(android.os.Looper.getMainLooper())
+                .post { networkKind = kind }
+        }
+        onDispose { unregister() }
+    }
+    // Start animation ends as soon as initialization does; the
+    // timeout only guards a service that never connects.
+    LaunchedEffect(playback.isConnected) {
+        if (playback.isConnected) initializing = false
+    }
+    LaunchedEffect(Unit) {
+        delay(3_000L)
+        initializing = false
+    }
+    LaunchedEffect(tab) {
+        settingsStore.lastTabName = tab.name
+    }
+    // Keep-screen-on + orientation lock (spec 9.1 category 9).
+    val activity = context as? Activity
+    DisposableEffect(keepScreenOn, orientationLock, activity) {
+        val window = activity?.window
+        if (keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            )
+        }
+        activity?.requestedOrientation = when (orientationLock) {
+            OrientationLock.AUTO ->
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            OrientationLock.PORTRAIT ->
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            OrientationLock.LANDSCAPE ->
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+        onDispose {
+            window?.clearFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            )
+            activity?.requestedOrientation =
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+    if (initializing) {
+        SplashScreen()
+        return
     }
 
     fun enterAccount(saved: SavedAccount) {
@@ -246,6 +490,208 @@ private fun AppContent(
             client = client,
         )
     }
+    // Search query/results survive tab switches (spec UI-10).
+    val searchState = remember(session) { SearchUiState() }
+    // Account roles gate share/download UI (Player 8.2); unknown
+    // (null) never blocks, only a known false does.
+    var userRoles by remember(session) {
+        mutableStateOf<UserRoles?>(null)
+    }
+    // Restore unfinished downloads after relaunch/reboot
+    // (spec 4.2); network policy still applies.
+    LaunchedEffect(session) {
+        if (!offlineMode) {
+            downloadManager.restorePending(session.server) { track ->
+                client.downloadUrl(
+                    session.server, session.credentials, track.id,
+                )
+            }
+        }
+    }
+    LaunchedEffect(session, offlineMode) {
+        if (offlineMode) return@LaunchedEffect
+        val result = client.getUserRoles(
+            session.server, session.credentials,
+        )
+        if (result is NavidromeResult.Success) {
+            userRoles = result.value
+        }
+    }
+
+    // Library local sync (spec 9.5/9.13): stored data is shown
+    // first, sync runs in the background on launch and on return
+    // to the foreground, never in manual offline mode. Progress
+    // is a fetched-track count, not an invented percentage.
+    val librarySyncStore = remember { LibrarySyncStore(context) }
+    fun runLibrarySync(
+        full: Boolean,
+        manual: Boolean,
+        onProgress: (Int) -> Unit = {},
+        onDone: (LibrarySyncStatus?, String?) -> Unit = { _, _ -> },
+    ) {
+        if (offlineMode && !manual) {
+            onDone(null, null)
+            return
+        }
+        uiScope.launch {
+            val result = syncLibrary(
+                store = librarySyncStore,
+                client = client,
+                server = session.server,
+                credentials = session.credentials,
+                scope = session.scope,
+                onProgress = { count ->
+                    syncProgressCount = count
+                    onProgress(count)
+                },
+            )
+            when (result) {
+                is NavidromeResult.Success -> {
+                    libraryStatus = result.value
+                    showSyncBanner = false
+                    settingsStore.initialSyncDone = true
+                    if (autoOfflineActive) {
+                        // Server recovered: return online (9.11).
+                        // Manual offline is never auto-cleared.
+                        autoOfflineActive = false
+                        offlineMode = false
+                        settingsStore.offlineMode = false
+                    }
+                    onDone(result.value, null)
+                }
+                is NavidromeResult.Failure -> {
+                    libraryStatus = librarySyncStore.status(session.scope)
+                    showSyncBanner = false
+                    DiagnosticsLog.record(
+                        context,
+                        "library sync failed: " +
+                            result.toAppError().code.name,
+                    )
+                    val code = result.toAppError().code
+                    if (!manual && !offlineMode &&
+                        code == kr.ai.cw.music.data.AppErrorCode
+                            .MUSIC_UNAVAILABLE
+                    ) {
+                        when (serverFailurePolicy) {
+                            ServerFailurePolicy.AUTO_OFFLINE -> {
+                                autoOfflineActive = true
+                                offlineMode = true
+                                settingsStore.offlineMode = true
+                                statusMessage = context.getString(
+                                    R.string.error_music_unavailable,
+                                )
+                            }
+                            ServerFailurePolicy.STOP -> playback.pause()
+                            ServerFailurePolicy.ASK ->
+                                askOfflineSwitch = true
+                        }
+                    }
+                    onDone(
+                        null,
+                        context.getString(
+                            result.toAppError().code.messageRes,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+    LaunchedEffect(session) {
+        libraryStatus = librarySyncStore.status(session.scope)
+        if (!offlineMode) {
+            if (!settingsStore.initialSyncDone) showSyncBanner = true
+            runLibrarySync(full = false, manual = false)
+        } else {
+            showSyncBanner = false
+        }
+    }
+    // Foreground return re-syncs (spec 9.5); first resume is the
+    // launch sync above, so it is skipped.
+    DisposableEffect(session, offlineMode) {
+        var firstResume = true
+        val activityRef = context as? Activity
+        val observer = androidx.lifecycle.LifecycleEventObserver {
+                _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                if (firstResume) {
+                    firstResume = false
+                } else if (!offlineMode) {
+                    runLibrarySync(full = false, manual = false)
+                }
+            }
+        }
+        val lifecycle = (activityRef as?
+            androidx.activity.ComponentActivity)?.lifecycle
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
+    // Update notification (spec 9.7): inform only, never install.
+    LaunchedEffect(Unit) {
+        if (settingsStore.updateNotifyEnabled) {
+            val versionName = try {
+                context.packageManager
+                    .getPackageInfo(context.packageName, 0)
+                    .versionName ?: "0.1.0"
+            } catch (e: Exception) {
+                "0.1.0"
+            }
+            val result = UpdateChecker.check(versionName)
+            if (result is UpdateCheckResult.Available) {
+                statusMessage = context.getString(
+                    R.string.settings_info_update_available,
+                    result.release.version,
+                )
+            }
+        }
+    }
+    if (askOfflineSwitch) {
+        AlertDialog(
+            onDismissRequest = { askOfflineSwitch = false },
+            title = {
+                Text(stringResource(R.string.error_music_unavailable))
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.settings_offline_failure_ask,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        askOfflineSwitch = false
+                        autoOfflineActive = true
+                        offlineMode = true
+                        settingsStore.offlineMode = true
+                    },
+                ) { Text(stringResource(R.string.common_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askOfflineSwitch = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
+    // Effective streaming cap for the current network (spec
+    // 3.1): Wi-Fi/mobile split, roaming policy, Auto (-1).
+    // Null = streaming blocked; downloads still play.
+    fun effectiveQualityKbps(): Int? = when (networkKind) {
+        NetworkKind.WIFI, NetworkKind.OTHER ->
+            wifiQualityKbps.takeIf { it >= 0 } ?: 0
+        NetworkKind.MOBILE ->
+            mobileQualityKbps.takeIf { it >= 0 } ?: 192
+        NetworkKind.ROAMING -> when (roamingPolicy) {
+            RoamingPolicy.BLOCK -> null
+            RoamingPolicy.USE_MOBILE_QUALITY ->
+                mobileQualityKbps.takeIf { it >= 0 } ?: 192
+            RoamingPolicy.USE_WIFI_QUALITY ->
+                wifiQualityKbps.takeIf { it >= 0 } ?: 0
+        }
+        NetworkKind.OFFLINE -> null
+    }
 
     // Local file first when downloaded (spec section 4); offline
     // never falls back to the network (spec 4.3).
@@ -255,8 +701,8 @@ private fun AppContent(
                 session.server,
                 session.credentials,
                 track.id,
-                // Selected streaming quality (spec 3.1); 0 = original.
-                maxBitRateKbps = streamQualityKbps.takeIf { it > 0 },
+                maxBitRateKbps = effectiveQualityKbps()
+                    ?.takeIf { it > 0 },
             )
 
     fun coverUrl(track: Track): String? =
@@ -264,6 +710,27 @@ private fun AppContent(
 
     fun playTracks(tracks: List<Track>, startIndex: Int) {
         miniPlayerDismissed = false
+        if (!defaultsApplied) {
+            // Repeat/shuffle defaults for the first queue (9.1-3);
+            // later user toggles are never overridden.
+            defaultsApplied = true
+            try {
+                playback.setRepeatMode(
+                    kr.ai.cw.music.playback.RepeatMode
+                        .valueOf(repeatDefault),
+                )
+            } catch (e: IllegalArgumentException) {
+                // Unknown stored value: keep current mode.
+            }
+            try {
+                playback.setShuffleMode(
+                    kr.ai.cw.music.playback.ShuffleMode
+                        .valueOf(shuffleDefault),
+                )
+            } catch (e: IllegalArgumentException) {
+                // Unknown stored value: keep current mode.
+            }
+        }
         ensureNotificationPermission()
         if (offlineMode) {
             val downloaded = tracks.filter {
@@ -279,12 +746,113 @@ private fun AppContent(
             val start = downloaded.indexOfFirst { it.id == startTrack?.id }
                 .takeIf { it >= 0 } ?: 0
             playback.playQueue(downloaded, start, ::streamUrl, ::coverUrl)
+        } else if (effectiveQualityKbps() == null) {
+            // Roaming/offline block (spec 3.1): only downloaded
+            // tracks in the list can play.
+            val downloaded = tracks.filter {
+                downloadManager.isDownloaded(session.server, it.id)
+            }
+            if (downloaded.isEmpty()) {
+                statusMessage = context.getString(
+                    if (networkKind == NetworkKind.ROAMING) {
+                        R.string.status_roaming_blocked
+                    } else {
+                        R.string.status_stream_blocked
+                    },
+                )
+                return
+            }
+            val startTrack = tracks.getOrNull(startIndex)
+            val start = downloaded.indexOfFirst { it.id == startTrack?.id }
+                .takeIf { it >= 0 } ?: 0
+            playback.playQueue(downloaded, start, ::streamUrl, ::coverUrl)
         } else {
             playback.playQueue(tracks, startIndex, ::streamUrl, ::coverUrl)
         }
     }
 
+    // Quality or network change mid-playback (spec 3.1/7.6):
+    // replace streaming sources and resume at the same
+    // position; roaming block pauses a streaming track while
+    // downloaded tracks keep playing.
+    var lastEffectiveQuality by remember {
+        mutableStateOf<Int?>(null)
+    }
+    var qualityBaselineSet by remember { mutableStateOf(false) }
+    LaunchedEffect(
+        effectiveQualityKbps(), networkKind, offlineMode,
+        playback.queue.size,
+    ) {
+        val effective = effectiveQualityKbps()
+        if (!qualityBaselineSet) {
+            lastEffectiveQuality = effective
+            qualityBaselineSet = true
+            return@LaunchedEffect
+        }
+        if (effective == lastEffectiveQuality) {
+            return@LaunchedEffect
+        }
+        lastEffectiveQuality = effective
+        if (offlineMode || playback.queue.isEmpty()) {
+            return@LaunchedEffect
+        }
+        if (effective == null) {
+            // Only the roaming block pauses; a plain network
+            // loss keeps buffering/retrying in the player and
+            // resumes on recovery (spec 7.6).
+            if (networkKind != NetworkKind.ROAMING) {
+                return@LaunchedEffect
+            }
+            val current = playback.currentTrack
+            if (current != null &&
+                !downloadManager.isDownloaded(session.server, current.id)
+            ) {
+                playback.pause()
+                statusMessage = context.getString(
+                    R.string.status_roaming_blocked,
+                )
+            }
+        } else {
+            playback.replaceQueueSources(
+                tracks = playback.queue,
+                streamUrl = ::streamUrl,
+                coverUrl = ::coverUrl,
+                shouldReplace = { _, track ->
+                    !downloadManager.isDownloaded(
+                        session.server, track.id,
+                    )
+                },
+            )
+        }
+    }
+
+    fun enqueueDownloads(tracks: List<Track>, allowOnce: Boolean) {
+        downloadManager.enqueue(
+            session.server, tracks, allowOnce = allowOnce,
+        ) { track ->
+            client.downloadUrl(session.server, session.credentials, track.id)
+        }
+        val estimate = tracks.sumOf { it.sizeBytes ?: 0L }
+        statusMessage = context.getString(
+            R.string.status_download_started,
+            tracks.size,
+        ) + if (estimate > 0L) {
+            " · " + context.getString(
+                R.string.download_estimate,
+                formatBytes(estimate),
+            )
+        } else {
+            ""
+        }
+    }
+
     fun downloadTracks(tracks: List<Track>) {
+        if (userRoles?.downloadRole == false) {
+            statusMessage = context.getString(
+                R.string.status_no_download_permission,
+            )
+            return
+        }
         if (offlineMode) {
             statusMessage = context.getString(R.string.status_offline_no_download)
             return
@@ -296,14 +864,245 @@ private fun AppContent(
             statusMessage = context.getString(R.string.status_already_downloaded)
             return
         }
-        downloadManager.enqueue(session.server, pending) { track ->
-            client.downloadUrl(session.server, session.credentials, track.id)
+        if (!NetworkPolicy.downloadAllowed(
+                context, settingsStore, allowOnce = false,
+            )
+        ) {
+            // Spec 4.2: wait for Wi-Fi / allow once / always /
+            // cancel, with the estimated size shown.
+            pendingDownloadChoice = pending
+            return
         }
-        statusMessage = context.getString(
-            R.string.status_download_started,
-            pending.size,
-        )
+        enqueueDownloads(pending, allowOnce = false)
     }
+
+    fun toggleStarTrack(track: Track) {
+        if (offlineMode) return
+        val current = starredOverrides[track.id] ?: track.starred
+        val target = !current
+        uiScope.launch {
+            val result = client.setTrackStarred(
+                session.server, session.credentials, track.id, target,
+            )
+            when (result) {
+                is NavidromeResult.Success -> {
+                    starredOverrides = starredOverrides + (track.id to target)
+                    playback.updateTrackStarred(track.id, target)
+                    statusMessage = context.getString(
+                        if (target) {
+                            R.string.status_star_added
+                        } else {
+                            R.string.status_star_removed
+                        },
+                    )
+                }
+                is NavidromeResult.Failure ->
+                    statusMessage = result.message
+            }
+        }
+    }
+
+    fun favoriteTracks(tracks: List<Track>) {
+        if (offlineMode) {
+            statusMessage = context.getString(
+                R.string.status_offline_play_only,
+            )
+            return
+        }
+        uiScope.launch {
+            var done = 0
+            tracks.forEach { track ->
+                val current = starredOverrides[track.id] ?: track.starred
+                if (!current) {
+                    val result = client.setTrackStarred(
+                        session.server, session.credentials,
+                        track.id, true,
+                    )
+                    if (result is NavidromeResult.Success) {
+                        starredOverrides =
+                            starredOverrides + (track.id to true)
+                        playback.updateTrackStarred(track.id, true)
+                        done++
+                    }
+                } else {
+                    done++
+                }
+            }
+            statusMessage = context.getString(
+                R.string.multi_starred, done,
+            )
+        }
+    }
+
+    fun rateTrack(track: Track, rating: Int) {
+        if (offlineMode) return
+        uiScope.launch {
+            val result = client.setRating(
+                session.server, session.credentials, track.id, rating,
+            )
+            when (result) {
+                is NavidromeResult.Success -> {
+                    val value = rating.takeIf { it > 0 }
+                    ratingOverrides = ratingOverrides + (track.id to value)
+                    playback.updateTrackRating(track.id, value)
+                    statusMessage = if (rating > 0) {
+                        context.getString(R.string.rating_saved, rating)
+                    } else {
+                        context.getString(R.string.rating_cleared)
+                    }
+                }
+                is NavidromeResult.Failure ->
+                    statusMessage = result.message
+            }
+        }
+    }
+
+    fun shufflePlay(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        playTracks(tracks, 0)
+        if (playback.shuffleMode ==
+            kr.ai.cw.music.playback.ShuffleMode.OFF
+        ) {
+            playback.toggleShuffle()
+        }
+    }
+
+    fun playNextTracks(tracks: List<Track>) {
+        ensureNotificationPermission()
+        val playable = if (offlineMode) {
+            tracks.filter {
+                downloadManager.isDownloaded(session.server, it.id)
+            }
+        } else {
+            tracks
+        }
+        if (playable.isEmpty()) {
+            statusMessage = context.getString(
+                R.string.status_offline_play_only,
+            )
+            return
+        }
+        miniPlayerDismissed = false
+        playback.insertTracks(playable, true, ::streamUrl, ::coverUrl)
+    }
+
+    fun playLastTracks(tracks: List<Track>) {
+        ensureNotificationPermission()
+        val playable = if (offlineMode) {
+            tracks.filter {
+                downloadManager.isDownloaded(session.server, it.id)
+            }
+        } else {
+            tracks
+        }
+        if (playable.isEmpty()) {
+            statusMessage = context.getString(
+                R.string.status_offline_play_only,
+            )
+            return
+        }
+        miniPlayerDismissed = false
+        playback.insertTracks(playable, false, ::streamUrl, ::coverUrl)
+    }
+
+    fun playRelated(track: Track) {
+        ensureNotificationPermission()
+        uiScope.launch {
+            val candidates = if (offlineMode) {
+                downloadManager.downloadsFor(session.server)
+                    .map { it.track }
+                    .filter { it.id != track.id }
+                    .filter {
+                        it.genre == track.genre ||
+                            it.artistId == track.artistId
+                    }
+            } else {
+                val similar = client.getSimilarSongs(
+                    session.server, session.credentials,
+                    track.id, count = 30,
+                )
+                val similarTracks =
+                    (similar as? NavidromeResult.Success)?.value
+                        .orEmpty()
+                if (similarTracks.isNotEmpty()) {
+                    similarTracks
+                } else {
+                    val random = client.getRandomSongs(
+                        session.server, session.credentials,
+                        count = 30, genre = track.genre,
+                    )
+                    (random as? NavidromeResult.Success)?.value
+                        .orEmpty()
+                }
+            }
+            val picked = candidates
+                .filter { it.id != track.id }
+                .distinctBy { it.id }
+                .take(20)
+            if (picked.isEmpty()) {
+                statusMessage = context.getString(
+                    R.string.status_related_none,
+                )
+            } else {
+                playTracks(listOf(track) + picked, 0)
+            }
+        }
+    }
+
+    fun playPlaylist(playlist: Playlist, shuffle: Boolean) {
+        if (offlineMode) {
+            statusMessage = context.getString(
+                R.string.status_offline_play_only,
+            )
+            return
+        }
+        uiScope.launch {
+            val result = client.getPlaylist(
+                session.server, session.credentials, playlist.id,
+            )
+            when (result) {
+                is NavidromeResult.Success -> {
+                    if (shuffle) {
+                        shufflePlay(result.value.tracks)
+                    } else {
+                        playTracks(result.value.tracks, 0)
+                    }
+                }
+                is NavidromeResult.Failure ->
+                    statusMessage = result.message
+            }
+        }
+    }
+
+    val trackListActions = TrackListActions(
+        onDownloadTracks = ::downloadTracks,
+        onAddToPlaylistTracks = { tracks ->
+            if (offlineMode) {
+                statusMessage = context.getString(
+                    R.string.status_offline_play_only,
+                )
+            } else if (tracks.isNotEmpty()) {
+                addToPlaylistTracks = tracks
+            }
+        },
+        onFavoriteTracks = ::favoriteTracks,
+        onPlayNextTracks = ::playNextTracks,
+        onPlayLastTracks = ::playLastTracks,
+        onShufflePlay = ::shufflePlay,
+        onShare = { request ->
+            when {
+                offlineMode -> statusMessage = context.getString(
+                    R.string.share_offline,
+                )
+                userRoles?.shareRole == false ->
+                    statusMessage = context.getString(
+                        R.string.status_no_share_permission,
+                    )
+                else -> shareRequest = request
+            }
+        },
+        onMessage = { message -> statusMessage = message },
+    )
 
     fun trackMenu(
         track: Track,
@@ -345,21 +1144,79 @@ private fun AppContent(
             onAddToPlaylist = if (offlineMode) {
                 null
             } else {
-                { addToPlaylistTrack = track }
+                { addToPlaylistTracks = listOf(track) }
             },
             isDownloaded = downloaded,
             onToggleDownload = {
                 if (downloaded) {
                     downloadManager.delete(session.server, track.id)
-                    statusMessage = context.getString(R.string.status_download_deleted)
+                    statusMessage = context.getString(
+                        R.string.status_download_deleted,
+                    )
                 } else {
                     downloadTracks(listOf(track))
                 }
             },
             onRemoveFromPlaylist = onRemoveFromPlaylist,
+            isStarred = starredOverrides[track.id] ?: track.starred,
+            onToggleStar = if (offlineMode) {
+                null
+            } else {
+                { toggleStarTrack(track) }
+            },
+            rating = if (ratingOverrides.containsKey(track.id)) {
+                ratingOverrides[track.id]
+            } else {
+                track.rating
+            },
+            onRate = if (offlineMode) {
+                null
+            } else {
+                { rating -> rateTrack(track, rating) }
+            },
+            // Sharing is blocked offline (spec UI-11).
+            onShare = if (offlineMode ||
+                userRoles?.shareRole == false
+            ) {
+                null
+            } else {
+                {
+                    shareRequest = ShareRequest(
+                        ids = listOf(track.id),
+                        label = track.title,
+                    )
+                }
+            },
+            onDetails = { detailsTrack = track },
+            onGoArtist = if (offlineMode || track.artistId == null) {
+                null
+            } else {
+                {
+                    detailStack = detailStack + Detail.ArtistDetail(
+                        Artist(
+                            id = track.artistId,
+                            name = track.artist ?: "",
+                        ),
+                    )
+                }
+            },
+            onGoAlbum = if (offlineMode || track.albumId == null) {
+                null
+            } else {
+                {
+                    detailStack = detailStack + Detail.AlbumDetail(
+                        Album(
+                            id = track.albumId,
+                            name = track.album ?: "",
+                            artist = track.artist,
+                            artistId = track.artistId,
+                        ),
+                    )
+                }
+            },
+            onRelated = { playRelated(track) },
         )
     }
-
 
     // Playback-state restore (spec 3.2, phase 9): once the
     // controller is connected, an empty live queue means the
@@ -586,6 +1443,18 @@ private fun AppContent(
         }
     }
 
+    // Queue-end restart policy (spec 3.2): repeat modes win.
+    LaunchedEffect(playback.isEnded, endPolicy) {
+        if (playback.isEnded &&
+            endPolicy == EndPolicy.RESTART &&
+            playback.repeatMode ==
+            kr.ai.cw.music.playback.RepeatMode.OFF &&
+            playback.queue.isNotEmpty()
+        ) {
+            playback.jumpTo(0)
+        }
+    }
+
     // Android TV (spec UI-15): leanback devices get the TV layout;
     // session/playback/scrobble above are shared with the phone UI.
     val isTv = remember {
@@ -598,6 +1467,8 @@ private fun AppContent(
             session = session,
             playback = playback,
             offlineMode = offlineMode,
+            screensaverEnabled = tvScreensaverEnabled,
+            screensaverMinutes = tvScreensaverMinutes,
             downloadedTracks = downloadManager.downloadsFor(session.server)
                 .map { it.track },
             onPlayTracks = ::playTracks,
@@ -625,28 +1496,148 @@ private fun AppContent(
         )
     }
 
-    BackHandler(
-        enabled = showQueue || showPlayer || showSettings ||
-            detailStack.isNotEmpty(),
-    ) {
+    // Back rules (spec UI-19): panels/dialogs first, then queue,
+    // full player to mini, detail stack, non-home tab to home,
+    // and at home move to background keeping playback/connection.
+    // (Search keyboard: the IME consumes back first; lyrics:
+    // FullPlayerScreen handles its own back to the LP.)
+    BackHandler {
         when {
+            pendingDownloadChoice != null ->
+                pendingDownloadChoice = null
+            confirmDeleteDownload != null ->
+                confirmDeleteDownload = null
+            showAccountPanel -> showAccountPanel = false
+            addToPlaylistTracks != null -> addToPlaylistTracks = null
+            shareRequest != null -> shareRequest = null
+            detailsTrack != null -> detailsTrack = null
             showQueue -> showQueue = false
             showPlayer -> showPlayer = false
             showSettings -> showSettings = false
-            detailStack.isNotEmpty() -> detailStack = detailStack.dropLast(1)
+            detailStack.isNotEmpty() ->
+                detailStack = detailStack.dropLast(1)
+            tab != Tab.HOME -> tab = Tab.HOME
+            else -> activity?.moveTaskToBack(true)
         }
     }
 
-    addToPlaylistTrack?.let { track ->
+    pendingDownloadChoice?.let { pending ->
+        val estimate = pending.sumOf { it.sizeBytes ?: 0L }
+        AlertDialog(
+            onDismissRequest = { pendingDownloadChoice = null },
+            title = {
+                Text(stringResource(R.string.download_blocked_title))
+            },
+            text = {
+                Column {
+                    Text(
+                        stringResource(
+                            R.string.download_blocked_note,
+                            pending.size,
+                            formatBytes(estimate),
+                        ),
+                    )
+                    TextButton(
+                        onClick = {
+                            pendingDownloadChoice = null
+                            enqueueDownloads(pending, allowOnce = false)
+                        },
+                    ) {
+                        Text(stringResource(R.string.download_wait_wifi))
+                    }
+                    TextButton(
+                        onClick = {
+                            pendingDownloadChoice = null
+                            enqueueDownloads(pending, allowOnce = true)
+                        },
+                    ) {
+                        Text(stringResource(R.string.download_allow_once))
+                    }
+                    TextButton(
+                        onClick = {
+                            pendingDownloadChoice = null
+                            downloadNetworkPolicy =
+                                DownloadNetworkPolicy.ANY
+                            settingsStore.downloadNetworkPolicy =
+                                DownloadNetworkPolicy.ANY
+                            enqueueDownloads(pending, allowOnce = false)
+                        },
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.download_always_allow,
+                            ),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { pendingDownloadChoice = null },
+                ) { Text(stringResource(R.string.common_cancel)) }
+            },
+        )
+    }
+
+    confirmDeleteDownload?.let { track ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteDownload = null },
+            title = {
+                Text(stringResource(R.string.player_download_delete))
+            },
+            text = { Text(track.title) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteDownload = null
+                        downloadManager.delete(session.server, track.id)
+                        statusMessage = context.getString(
+                            R.string.status_download_deleted,
+                        )
+                    },
+                ) { Text(stringResource(R.string.common_delete)) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmDeleteDownload = null },
+                ) { Text(stringResource(R.string.common_cancel)) }
+            },
+        )
+    }
+
+    addToPlaylistTracks?.let { tracks ->
         AddToPlaylistDialog(
             session = session,
-            track = track,
-            onDismiss = { addToPlaylistTrack = null },
+            tracks = tracks,
+            onDismiss = { addToPlaylistTracks = null },
             onDone = { message ->
-                addToPlaylistTrack = null
+                addToPlaylistTracks = null
                 statusMessage = message
                 playlistRefresh++
             },
+        )
+    }
+
+    shareRequest?.let { request ->
+        ShareDialog(
+            session = session,
+            request = request,
+            offlineMode = offlineMode,
+            onDismiss = { shareRequest = null },
+            onMessage = { message -> statusMessage = message },
+        )
+    }
+
+    detailsTrack?.let { track ->
+        TrackDetailsDialog(
+            session = session,
+            track = track,
+            offlineMode = offlineMode,
+            downloadedSizeBytes = downloadManager
+                .downloadsFor(session.server)
+                .firstOrNull { it.track.id == track.id }
+                ?.sizeBytes,
+            onDismiss = { detailsTrack = null },
         )
     }
 
@@ -664,10 +1655,117 @@ private fun AppContent(
             onThemeModeChange = onThemeModeChange,
             accentPreset = accentPreset,
             onAccentPresetChange = onAccentPresetChange,
-            streamQualityKbps = streamQualityKbps,
-            onStreamQualityChange = { kbps ->
-                streamQualityKbps = kbps
-                settingsStore.streamQualityKbps = kbps
+            wifiQualityKbps = wifiQualityKbps,
+            onWifiQualityChange = { kbps ->
+                wifiQualityKbps = kbps
+                settingsStore.wifiQualityKbps = kbps
+            },
+            mobileQualityKbps = mobileQualityKbps,
+            onMobileQualityChange = { kbps ->
+                mobileQualityKbps = kbps
+                settingsStore.mobileQualityKbps = kbps
+            },
+            roamingPolicy = roamingPolicy,
+            onRoamingPolicyChange = { policy ->
+                roamingPolicy = policy
+                settingsStore.roamingPolicy = policy
+            },
+            downloadNetworkPolicy = downloadNetworkPolicy,
+            onDownloadNetworkPolicyChange = { policy ->
+                downloadNetworkPolicy = policy
+                settingsStore.downloadNetworkPolicy = policy
+            },
+            concurrentDownloads = concurrentDownloads,
+            onConcurrentDownloadsChange = { count ->
+                concurrentDownloads = count
+                settingsStore.concurrentDownloads = count
+            },
+            downloadSafTreeUri = downloadSafTreeUri,
+            onDownloadSafTreeChange = { uri ->
+                downloadSafTreeUri = uri
+                settingsStore.downloadSafTreeUri = uri
+            },
+            onMoveExistingDownloads = {
+                uiScope.launch {
+                    val (moved, failed) =
+                        downloadManager.moveDownloads(
+                            session.server,
+                            downloadLocation,
+                            downloadSafTreeUri,
+                        )
+                    statusMessage = when {
+                        moved == 0 && failed == 0 ->
+                            context.getString(
+                                R.string.settings_move_none,
+                            )
+                        failed == 0 -> context.getString(
+                            R.string.settings_move_done, moved,
+                        )
+                        else -> context.getString(
+                            R.string.settings_move_partial,
+                            moved, failed,
+                        )
+                    }
+                }
+            },
+            customAccentArgb = customAccentArgb,
+            onCustomAccentChange = onCustomAccentChange,
+            keepScreenOn = keepScreenOn,
+            onKeepScreenOnChange = { enabled ->
+                keepScreenOn = enabled
+                settingsStore.keepScreenOn = enabled
+            },
+            orientationLock = orientationLock,
+            onOrientationLockChange = { lock ->
+                orientationLock = lock
+                settingsStore.orientationLock = lock
+            },
+            startScreen = startScreen,
+            onStartScreenChange = { screen ->
+                startScreen = screen
+                settingsStore.startScreen = screen
+            },
+            doubleTapFavorite = doubleTapFavorite,
+            onDoubleTapFavoriteChange = { enabled ->
+                doubleTapFavorite = enabled
+                settingsStore.doubleTapFavorite = enabled
+            },
+            previousAlways = previousAlways,
+            onPreviousAlwaysChange = { enabled ->
+                previousAlways = enabled
+                settingsStore.previousAlways = enabled
+                playback.applyAudioSettings()
+            },
+            lyricsFontScale = lyricsFontScale,
+            onLyricsFontScaleChange = { scale ->
+                lyricsFontScale = scale
+                settingsStore.lyricsFontScale = scale
+            },
+            lyricsSyncOffsetMs = lyricsSyncOffsetMs,
+            onLyricsSyncOffsetChange = { offset ->
+                lyricsSyncOffsetMs = offset
+                settingsStore.lyricsSyncOffsetMs = offset
+            },
+            onExitApp = {
+                // Spec UI-19 app exit: save state, stop local
+                // playback + notification/service, finish. No
+                // stop is sent to any remote device.
+                if (playback.queue.isNotEmpty()) {
+                    savePlaybackState(
+                        playbackStateStore,
+                        currentAccount.id, playback,
+                    )
+                }
+                playback.stop()
+                try {
+                    context.startService(
+                        Intent(context, PlaybackService::class.java)
+                            .setAction(PlaybackService.ACTION_EXIT),
+                    )
+                } catch (e: Exception) {
+                    // Service already gone.
+                }
+                activity?.finishAffinity()
             },
             audioSettings = audioSettings,
             onAudioSettingsChange = { updated ->
@@ -685,6 +1783,12 @@ private fun AppContent(
                 settingsStore.deleteUserEqPreset(name)
                 userEqPresets = settingsStore.userEqPresets()
             },
+            eqDevicePresets = eqDevicePresets,
+            onAssignEqDevicePreset = { deviceKey, presetName ->
+                settingsStore.saveEqDevicePreset(deviceKey, presetName)
+                eqDevicePresets = settingsStore.eqDevicePresets()
+                playback.applyAudioSettings()
+            },
             onSwitchAccount = { target ->
                 accountStore.setActive(target.id)
                 enterAccount(target)
@@ -695,7 +1799,9 @@ private fun AppContent(
             },
             onDeleteAccount = { target ->
                 val wasActive = target.id == currentAccount.id
-                playbackStateStore.clear(target.id)
+                // Local library/history/state of this account go
+                // with it; download files stay (spec 9.12/4.1).
+                DataReset.clearAccountData(context, target)
                 val next = accountStore.delete(target.id)
                 accounts = accountStore.loadAll()
                 if (wasActive) {
@@ -742,7 +1848,20 @@ private fun AppContent(
                 // Refresh in-memory settings from the restored values.
                 onThemeModeChange(settingsStore.themeMode)
                 onAccentPresetChange(settingsStore.accentPreset)
-                streamQualityKbps = settingsStore.streamQualityKbps
+                wifiQualityKbps = settingsStore.wifiQualityKbps
+                mobileQualityKbps = settingsStore.mobileQualityKbps
+                roamingPolicy = settingsStore.roamingPolicy
+                downloadNetworkPolicy =
+                    settingsStore.downloadNetworkPolicy
+                concurrentDownloads = settingsStore.concurrentDownloads
+                onCustomAccentChange(settingsStore.customAccentArgb)
+                keepScreenOn = settingsStore.keepScreenOn
+                orientationLock = settingsStore.orientationLock
+                startScreen = settingsStore.startScreen
+                doubleTapFavorite = settingsStore.doubleTapFavorite
+                previousAlways = settingsStore.previousAlways
+                lyricsFontScale = settingsStore.lyricsFontScale
+                lyricsSyncOffsetMs = settingsStore.lyricsSyncOffsetMs
                 audioSettings = settingsStore.audioSettings
                 userEqPresets = settingsStore.userEqPresets()
                 offlineMode = settingsStore.offlineMode
@@ -808,6 +1927,12 @@ private fun AppContent(
             onAutoSelectChange = { enabled ->
                 autoSelectEnabled = enabled
                 settingsStore.autoSelectEnabled = enabled
+                endPolicy = if (enabled) {
+                    EndPolicy.AUTO_SELECT
+                } else {
+                    EndPolicy.STOP
+                }
+                settingsStore.endPolicy = endPolicy
             },
             detailedLogEnabled = detailedLogEnabled,
             onDetailedLogChange = { enabled ->
@@ -823,26 +1948,241 @@ private fun AppContent(
                 downloadCount = downloadManager.downloads.size,
                 detailedLogEnabled = detailedLogEnabled,
             ),
+            gaplessEnabled = gaplessEnabled,
+            onGaplessChange = { enabled ->
+                gaplessEnabled = enabled
+                settingsStore.gaplessEnabled = enabled
+            },
+            endPolicy = endPolicy,
+            onEndPolicyChange = { policy ->
+                endPolicy = policy
+                settingsStore.endPolicy = policy
+                autoSelectEnabled = policy == EndPolicy.AUTO_SELECT
+            },
+            repeatDefault = repeatDefault,
+            onRepeatDefaultChange = { value ->
+                repeatDefault = value
+                settingsStore.repeatDefault = value
+            },
+            shuffleDefault = shuffleDefault,
+            onShuffleDefaultChange = { value ->
+                shuffleDefault = value
+                settingsStore.shuffleDefault = value
+            },
+            serverFailurePolicy = serverFailurePolicy,
+            onServerFailureChange = { policy ->
+                serverFailurePolicy = policy
+                settingsStore.serverFailurePolicy = policy
+            },
+            appLanguage = appLanguage,
+            onAppLanguageChange = { language ->
+                appLanguage = language
+                settingsStore.appLanguage = language
+                // Locale wraps the base context; recreate to apply.
+                activity?.recreate()
+            },
+            multiMode = multiMode,
+            onMultiModeChange = { mode ->
+                multiMode = mode
+                settingsStore.multiDeviceMode = mode
+            },
+            connectServerUrl = connectServerUrl,
+            onConnectServerUrlChange = { url ->
+                connectServerUrl = url
+                settingsStore.connectServerUrl = url
+            },
+            deviceName = deviceName,
+            onDeviceNameChange = { name ->
+                deviceName = name
+                settingsStore.deviceName = name
+            },
+            updateNotifyEnabled = updateNotifyEnabled,
+            onUpdateNotifyChange = { enabled ->
+                updateNotifyEnabled = enabled
+                settingsStore.updateNotifyEnabled = enabled
+            },
+            tvScreensaverEnabled = tvScreensaverEnabled,
+            onTvScreensaverChange = { enabled ->
+                tvScreensaverEnabled = enabled
+                settingsStore.tvScreensaverEnabled = enabled
+            },
+            tvScreensaverMinutes = tvScreensaverMinutes,
+            onTvScreensaverMinutesChange = { minutes ->
+                tvScreensaverMinutes = minutes
+                settingsStore.tvScreensaverMinutes = minutes
+            },
+            libraryStatus = libraryStatus,
+            libraryScope = session.scope,
+            onSyncLibrary = { full, onProgress, onDone ->
+                if (offlineMode) {
+                    onDone(
+                        null,
+                        context.getString(
+                            R.string.error_music_unavailable,
+                        ),
+                    )
+                } else {
+                    runLibrarySync(
+                        full = full,
+                        manual = true,
+                        onProgress = onProgress,
+                        onDone = onDone,
+                    )
+                }
+            },
+            onDataAction = { action ->
+                when (action) {
+                    "settings" -> {
+                        settingsStore.resetSettingsOnly()
+                        // Refresh in-memory copies from defaults.
+                        onThemeModeChange(settingsStore.themeMode)
+                        onAccentPresetChange(settingsStore.accentPreset)
+                        wifiQualityKbps = settingsStore.wifiQualityKbps
+                        mobileQualityKbps =
+                            settingsStore.mobileQualityKbps
+                        roamingPolicy = settingsStore.roamingPolicy
+                        downloadNetworkPolicy =
+                            settingsStore.downloadNetworkPolicy
+                        concurrentDownloads =
+                            settingsStore.concurrentDownloads
+                        onCustomAccentChange(
+                            settingsStore.customAccentArgb,
+                        )
+                        keepScreenOn = settingsStore.keepScreenOn
+                        orientationLock = settingsStore.orientationLock
+                        startScreen = settingsStore.startScreen
+                        doubleTapFavorite =
+                            settingsStore.doubleTapFavorite
+                        previousAlways = settingsStore.previousAlways
+                        lyricsFontScale = settingsStore.lyricsFontScale
+                        lyricsSyncOffsetMs =
+                            settingsStore.lyricsSyncOffsetMs
+                        audioSettings = settingsStore.audioSettings
+                        offlineMode = settingsStore.offlineMode
+                        downloadLocation = settingsStore.downloadLocation
+                        cacheEnabled = settingsStore.cacheEnabled
+                        cacheLimitGb = settingsStore.cacheLimitGb
+                        homeSections = settingsStore.homeSections
+                        autoSelectEnabled =
+                            settingsStore.autoSelectEnabled
+                        externalLyricsChoice =
+                            settingsStore.externalLyricsChoice
+                        gaplessEnabled = settingsStore.gaplessEnabled
+                        endPolicy = settingsStore.endPolicy
+                        playback.applyAudioSettings()
+                        context.getString(R.string.settings_data_done)
+                    }
+                    "cache" -> {
+                        DataReset.clearCaches(context)
+                        context.getString(R.string.settings_data_done)
+                    }
+                    "library" -> {
+                        DataReset.clearLibrary(context, session.scope)
+                        libraryStatus = LibrarySyncStatus()
+                        context.getString(R.string.settings_data_done)
+                    }
+                    "downloads" -> context.getString(
+                        R.string.settings_data_downloads_rebuilt,
+                        downloadManager.rebuildRegistry(),
+                    )
+                    "search_history" -> {
+                        DataReset.clearSearchHistory(
+                            context, session.scope,
+                        )
+                        context.getString(
+                            R.string.settings_library_recent_cleared,
+                        )
+                    }
+                    else -> context.getString(
+                        R.string.settings_data_done,
+                    )
+                }
+            },
+            onFullReset = { deleteDownloads ->
+                playback.stop()
+                DataReset.fullReset(
+                    context, downloadManager, deleteDownloads,
+                )
+                accounts = emptyList()
+                account = null
+                showSettings = false
+                detailStack = emptyList()
+                statusMessage = context.getString(
+                    R.string.settings_data_done,
+                )
+            },
+            onExportDiagnosticsZip = {
+                buildDiagnosticsZip(
+                    context = context,
+                    diagnostics = buildDiagnostics(
+                        context = context,
+                        serverName = session.server.name,
+                        serverKind = session.server.kind.name,
+                        offlineMode = offlineMode,
+                        playback = playback,
+                        downloadCount = downloadManager.downloads.size,
+                        detailedLogEnabled = detailedLogEnabled,
+                    ),
+                    settingsSummary = settingsSummary(settingsStore),
+                )
+            },
             onResetCategory = { categoryName ->
                 // Per-category reset (spec 9.1): settings only,
                 // never accounts/downloads/server data.
                 when (categoryName) {
+                    "MULTI" -> {
+                        multiMode = MultiDeviceMode.LINKED
+                        settingsStore.multiDeviceMode = multiMode
+                        connectServerUrl = ""
+                        settingsStore.connectServerUrl = ""
+                        deviceName = ""
+                        settingsStore.deviceName = ""
+                    }
                     "PLAYBACK" -> {
-                        streamQualityKbps = 0
-                        settingsStore.streamQualityKbps = 0
+                        gaplessEnabled = true
+                        settingsStore.gaplessEnabled = true
+                        endPolicy = EndPolicy.AUTO_SELECT
+                        settingsStore.endPolicy = endPolicy
                         autoSelectEnabled = true
-                        settingsStore.autoSelectEnabled = true
+                        previousAlways = false
+                        settingsStore.previousAlways = false
+                        repeatDefault = "OFF"
+                        settingsStore.repeatDefault = "OFF"
+                        shuffleDefault = "OFF"
+                        settingsStore.shuffleDefault = "OFF"
+                        playback.applyAudioSettings()
+                    }
+                    "QUALITY" -> {
+                        wifiQualityKbps = 0
+                        settingsStore.wifiQualityKbps = 0
+                        mobileQualityKbps = 320
+                        settingsStore.mobileQualityKbps = 320
+                        roamingPolicy = RoamingPolicy.BLOCK
+                        settingsStore.roamingPolicy = roamingPolicy
                     }
                     "AUDIO" -> {
                         audioSettings = AudioSettings()
                         settingsStore.audioSettings = audioSettings
                         playback.applyAudioSettings()
                     }
+                    "DOWNLOAD" -> {
+                        downloadLocation = DownloadLocation.APP_PRIVATE
+                        settingsStore.downloadLocation = downloadLocation
+                        downloadNetworkPolicy =
+                            DownloadNetworkPolicy.WIFI_ONLY
+                        settingsStore.downloadNetworkPolicy =
+                            downloadNetworkPolicy
+                        concurrentDownloads = 3
+                        settingsStore.concurrentDownloads = 3
+                    }
                     "OFFLINE" -> {
                         offlineMode = false
                         settingsStore.offlineMode = false
-                        downloadLocation = DownloadLocation.APP_PRIVATE
-                        settingsStore.downloadLocation = downloadLocation
+                        autoOfflineActive = false
+                        serverFailurePolicy =
+                            ServerFailurePolicy.AUTO_OFFLINE
+                        settingsStore.serverFailurePolicy =
+                            serverFailurePolicy
                     }
                     "STORAGE" -> {
                         cacheEnabled = true
@@ -853,6 +2193,18 @@ private fun AppContent(
                     "THEME" -> {
                         onThemeModeChange(ThemeMode.SYSTEM)
                         onAccentPresetChange(AccentPreset.ORANGE)
+                        keepScreenOn = false
+                        settingsStore.keepScreenOn = false
+                        orientationLock = OrientationLock.AUTO
+                        settingsStore.orientationLock = orientationLock
+                        startScreen = StartScreen.LAST
+                        settingsStore.startScreen = startScreen
+                        doubleTapFavorite = true
+                        settingsStore.doubleTapFavorite = true
+                        tvScreensaverEnabled = true
+                        settingsStore.tvScreensaverEnabled = true
+                        tvScreensaverMinutes = 10
+                        settingsStore.tvScreensaverMinutes = 10
                     }
                     "HOME" -> {
                         homeSections = defaultHomeSections()
@@ -861,6 +2213,18 @@ private fun AppContent(
                     "LYRICS" -> {
                         externalLyricsChoice = false
                         settingsStore.externalLyricsChoice = false
+                        lyricsFontScale = 1f
+                        settingsStore.lyricsFontScale = 1f
+                        lyricsSyncOffsetMs = 0L
+                        settingsStore.lyricsSyncOffsetMs = 0L
+                    }
+                    "LIBRARY" -> {
+                        libraryPrefs.recentSearchEnabled = true
+                    }
+                    "LANGUAGE" -> {
+                        appLanguage = AppLanguage.SYSTEM
+                        settingsStore.appLanguage = appLanguage
+                        activity?.recreate()
                     }
                     "DEVELOPER" -> {
                         detailedLogEnabled = false
@@ -885,28 +2249,99 @@ private fun AppContent(
             onAutoSelectChange = { enabled ->
                 autoSelectEnabled = enabled
                 settingsStore.autoSelectEnabled = enabled
+                endPolicy = if (enabled) {
+                    EndPolicy.AUTO_SELECT
+                } else {
+                    EndPolicy.STOP
+                }
+                settingsStore.endPolicy = endPolicy
+            },
+            isDownloaded = { track ->
+                downloadManager.isDownloaded(session.server, track.id)
             },
             onBack = { showQueue = false },
             onTrackMenu = { track -> trackMenu(track) },
         )
         return
     }
+    // Full-player wiring shared by the phone screen and the
+    // wide-window side panel (spec UI-14).
+    val fullPlayer: @Composable (Modifier, () -> Unit) -> Unit =
+        { modifier, onClose ->
+            val current = playback.currentTrack
+            Box(modifier = modifier) {
+                FullPlayerScreen(
+                    session = session,
+                    playback = playback,
+                    offlineMode = offlineMode,
+                    externalLyricsChoice = externalLyricsChoice,
+                    onExternalLyricsChoiceChange = { enabled ->
+                        externalLyricsChoice = enabled
+                        settingsStore.externalLyricsChoice = enabled
+                    },
+                    onShare = { request -> shareRequest = request },
+                    downloadedSizeBytes = { track ->
+                        downloadManager.downloadsFor(session.server)
+                            .firstOrNull { it.track.id == track.id }
+                            ?.sizeBytes
+                    },
+                    isDownloaded = current?.let {
+                        downloadManager.isDownloaded(
+                            session.server, it.id,
+                        )
+                    } == true,
+                    downloadState = current?.let {
+                        downloadManager.stateFor(session.server, it.id)
+                    },
+                    onDownloadToggle = { track ->
+                        val state = downloadManager.stateFor(
+                            session.server, track.id,
+                        )
+                        when {
+                            downloadManager.isDownloaded(
+                                session.server, track.id,
+                            ) -> confirmDeleteDownload = track
+                            state is kr.ai.cw.music.data.DownloadState
+                                .Failed -> downloadTracks(listOf(track))
+                            state != null -> downloadManager.cancel(
+                                session.server, track.id,
+                            )
+                            else -> downloadTracks(listOf(track))
+                        }
+                    },
+                    doubleTapFavorite = doubleTapFavorite,
+                    lyricsFontScale = lyricsFontScale,
+                    onLyricsFontScaleChange = { scale ->
+                        lyricsFontScale = scale
+                        settingsStore.lyricsFontScale = scale
+                    },
+                    lyricsSyncOffsetMs = lyricsSyncOffsetMs,
+                    onLyricsSyncOffsetChange = { offset ->
+                        lyricsSyncOffsetMs = offset
+                        settingsStore.lyricsSyncOffsetMs = offset
+                    },
+                    localLyricsUri = { track ->
+                        downloadManager.entryFor(
+                            session.server, track.id,
+                        )?.let { downloadManager.localUriOf(it) }
+                    },
+                    onBack = onClose,
+                    onOpenQueue = { showQueue = true },
+                )
+            }
+        }
     if (showPlayer) {
-        FullPlayerScreen(
-            session = session,
-            playback = playback,
-            offlineMode = offlineMode,
-            externalLyricsChoice = externalLyricsChoice,
-            onExternalLyricsChoiceChange = { enabled ->
-                externalLyricsChoice = enabled
-                settingsStore.externalLyricsChoice = enabled
-            },
-            onBack = { showPlayer = false },
-            onOpenQueue = { showQueue = true },
-        )
+        fullPlayer(Modifier.fillMaxSize()) { showPlayer = false }
         return
     }
 
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    // Responsive layout by available window width (spec UI-14):
+    // phone/folded = bottom tabs; >=600dp (unfolded foldable,
+    // tablet portrait, multi-window) = navigation rail;
+    // >=840dp = rail + library + persistent player panel.
+    val wideWindow = maxWidth >= 600.dp
+    val xwideWindow = maxWidth >= 840.dp
     Scaffold(
         topBar = {
             Row(
@@ -969,7 +2404,9 @@ private fun AppContent(
                         }
                     }
                 }
-                if (!miniPlayerDismissed || playback.isPlaying) {
+                if ((!miniPlayerDismissed || playback.isPlaying) &&
+                    !(xwideWindow && playback.currentTrack != null)
+                ) {
                     MiniPlayer(
                         session = session,
                         playback = playback,
@@ -986,6 +2423,7 @@ private fun AppContent(
                         },
                     )
                 }
+                if (!wideWindow) {
                 NavigationBar {
                     Tab.entries.forEach { item ->
                         NavigationBarItem(
@@ -1001,22 +2439,83 @@ private fun AppContent(
                         )
                     }
                 }
+                }
             }
         },
     ) { padding ->
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            if (wideWindow) {
+                NavigationRail {
+                    Tab.entries.forEach { item ->
+                        NavigationRailItem(
+                            selected = tab == item &&
+                                detailStack.isEmpty(),
+                            onClick = {
+                                tab = item
+                                detailStack = emptyList()
+                            },
+                            icon = {
+                                Text(stringResource(item.labelRes))
+                            },
+                            label = {
+                                Text(stringResource(item.labelRes))
+                            },
+                        )
+                    }
+                }
+            }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+        ) {
+            if (showSyncBanner && !offlineMode) {
+                // Initial/background sync (spec UI-18): saved
+                // data is shown first, sync never blocks entry.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.sync_initial_title,
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.sync_banner_progress,
+                            syncProgressCount,
+                        ) + " · " + stringResource(
+                            R.string.sync_initial_note,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                    )
+                }
+            }
             when (val detail = detailStack.lastOrNull()) {
                 is Detail.AlbumDetail -> AlbumDetailScreen(
                     session = session,
+                    prefs = libraryPrefs,
                     album = detail.album,
                     currentTrackId = playback.currentTrack?.id,
                     isDownloaded = { track ->
                         downloadManager.isDownloaded(session.server, track.id)
                     },
+                    actions = trackListActions,
                     onBack = { detailStack = detailStack.dropLast(1) },
                     onPlayTracks = ::playTracks,
                     onTrackMenu = { track -> trackMenu(track) },
@@ -1024,11 +2523,13 @@ private fun AppContent(
                 )
                 is Detail.PlaylistDetail -> PlaylistDetailScreen(
                     session = session,
+                    prefs = libraryPrefs,
                     playlist = detail.playlist,
                     currentTrackId = playback.currentTrack?.id,
                     isDownloaded = { track ->
                         downloadManager.isDownloaded(session.server, track.id)
                     },
+                    actions = trackListActions,
                     onBack = { detailStack = detailStack.dropLast(1) },
                     onPlayTracks = ::playTracks,
                     onTrackMenu = { track, _, remove ->
@@ -1039,10 +2540,33 @@ private fun AppContent(
                 is Detail.ArtistDetail -> ArtistDetailScreen(
                     session = session,
                     artist = detail.artist,
+                    currentTrackId = playback.currentTrack?.id,
+                    isDownloaded = { track ->
+                        downloadManager.isDownloaded(session.server, track.id)
+                    },
+                    actions = trackListActions,
                     onBack = { detailStack = detailStack.dropLast(1) },
                     onAlbumClick = { album ->
                         detailStack = detailStack + Detail.AlbumDetail(album)
                     },
+                    onArtistClick = { artist ->
+                        detailStack = detailStack + Detail.ArtistDetail(artist)
+                    },
+                    onPlayTracks = ::playTracks,
+                    onTrackMenu = { track -> trackMenu(track) },
+                )
+                is Detail.GenreDetail -> GenreTracksContent(
+                    session = session,
+                    prefs = libraryPrefs,
+                    genre = detail.genre,
+                    currentTrackId = playback.currentTrack?.id,
+                    isDownloaded = { track ->
+                        downloadManager.isDownloaded(session.server, track.id)
+                    },
+                    actions = trackListActions,
+                    onBack = { detailStack = detailStack.dropLast(1) },
+                    onPlayTracks = ::playTracks,
+                    onTrackMenu = { track -> trackMenu(track) },
                 )
                 null -> when {
                     // Offline: downloaded only, no network screens are
@@ -1087,13 +2611,47 @@ private fun AppContent(
                         onAlbumClick = { album ->
                             detailStack = listOf(Detail.AlbumDetail(album))
                         },
+                        onPlaylistClick = { playlist ->
+                            detailStack =
+                                listOf(Detail.PlaylistDetail(playlist))
+                        },
+                        onGenreClick = { genre ->
+                            detailStack = listOf(Detail.GenreDetail(genre))
+                        },
                     )
                     tab == Tab.SEARCH -> SearchScreen(
                         session = session,
+                        prefs = libraryPrefs,
+                        state = searchState,
                         currentTrackId = playback.currentTrack?.id,
                         isDownloaded = { track ->
                             downloadManager.isDownloaded(session.server, track.id)
                         },
+                        actions = trackListActions,
+                        onArtistClick = { artist ->
+                            detailStack = listOf(Detail.ArtistDetail(artist))
+                        },
+                        onAlbumClick = { album ->
+                            detailStack = listOf(Detail.AlbumDetail(album))
+                        },
+                        onPlaylistClick = { playlist ->
+                            detailStack =
+                                listOf(Detail.PlaylistDetail(playlist))
+                        },
+                        onGenreClick = { genre ->
+                            detailStack = listOf(Detail.GenreDetail(genre))
+                        },
+                        onPlayTracks = ::playTracks,
+                        onTrackMenu = { track -> trackMenu(track) },
+                    )
+                    tab == Tab.LIBRARY -> LibraryScreen(
+                        session = session,
+                        prefs = libraryPrefs,
+                        currentTrackId = playback.currentTrack?.id,
+                        isDownloaded = { track ->
+                            downloadManager.isDownloaded(session.server, track.id)
+                        },
+                        actions = trackListActions,
                         onArtistClick = { artist ->
                             detailStack = listOf(Detail.ArtistDetail(artist))
                         },
@@ -1103,21 +2661,16 @@ private fun AppContent(
                         onPlayTracks = ::playTracks,
                         onTrackMenu = { track -> trackMenu(track) },
                     )
-                    tab == Tab.LIBRARY -> LibraryScreen(
-                        session = session,
-                        onArtistClick = { artist ->
-                            detailStack = listOf(Detail.ArtistDetail(artist))
-                        },
-                        onAlbumClick = { album ->
-                            detailStack = listOf(Detail.AlbumDetail(album))
-                        },
-                    )
                     tab == Tab.PLAYLISTS -> PlaylistsScreen(
                         session = session,
+                        prefs = libraryPrefs,
                         refreshKey = playlistRefresh,
+                        actions = trackListActions,
                         onPlaylistClick = { playlist ->
-                            detailStack = listOf(Detail.PlaylistDetail(playlist))
+                            detailStack =
+                                listOf(Detail.PlaylistDetail(playlist))
                         },
+                        onPlayPlaylist = ::playPlaylist,
                     )
                     else -> DownloadsScreen(
                         session = session,
@@ -1126,10 +2679,94 @@ private fun AppContent(
                         currentTrackId = playback.currentTrack?.id,
                         onPlayTracks = ::playTracks,
                         onTrackMenu = { track -> trackMenu(track) },
+                        onRetryDownload = { track ->
+                            downloadTracks(listOf(track))
+                        },
                     )
                 }
             }
+            if (xwideWindow && playback.currentTrack != null) {
+                fullPlayer(
+                    Modifier
+                        .width(380.dp)
+                        .fillMaxHeight(),
+                ) { /* Persistent panel stays in wide windows. */ }
+            }
         }
+    }
+    }
+    }
+}
+
+/**
+ * Start animation (spec UI-18): rotating LP with the
+ * cwMusic Player logo while initializing; no forced wait.
+ */
+@Composable
+private fun SplashScreen() {
+    val transition = rememberInfiniteTransition(label = "splash")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = 10_000,
+                easing = LinearEasing,
+            ),
+            repeatMode = AnimationRepeatMode.Restart,
+        ),
+        label = "splash-angle",
+    )
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = androidx.compose.foundation.layout
+            .Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(180.dp)
+                .graphicsLayer { rotationZ = angle },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    color = androidx.compose.ui.graphics.Color.Black,
+                    radius = size.minDimension / 2f,
+                )
+                drawCircle(
+                    color = androidx.compose.ui.graphics.Color.White
+                        .copy(alpha = 0.15f),
+                    radius = size.minDimension * 0.36f,
+                    style = androidx.compose.ui.graphics.drawscope
+                        .Stroke(width = 2f),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "♪",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+            }
+        }
+        Text(
+            text = stringResource(R.string.app_name),
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(top = 24.dp),
+        )
+        Text(
+            text = stringResource(R.string.splash_loading),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
     }
 }
 

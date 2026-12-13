@@ -37,6 +37,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,14 +59,14 @@ import kr.ai.cw.music.shared.model.Track
 import kr.ai.cw.music.shared.navidrome.NavidromeResult
 
 /**
- * Android TV (spec UI-15, phase 7 subset): left vertical navigation,
- * large cover/text, orange focus ring, remote (D-pad) operation
- * with plain Compose focusable surfaces (no TV library dependency).
+ * Android TV (spec UI-15): left vertical navigation, large
+ * cover/text, orange focus ring, remote (D-pad) operation with
+ * plain Compose focusable surfaces (no TV library dependency).
  * Playback screen: rotating circular cover on the left, synced
  * lyrics on the right; plain/no lyrics shows track info instead
- * (TV-only rule, spec UI-15). Direct login reuses the phone login
- * screen; QR approval needs Connect and is TODO (spec 8.3.1).
- * Screensaver and phone remote control are later phases.
+ * (TV-only rule). Direct login reuses the phone login screen;
+ * QR approval and phone remote need Connect (excluded).
+ * Screensaver moves art/info between positions while idle.
  */
 private enum class TvSection(@StringRes val labelRes: Int) {
     HOME(R.string.tv_section_home),
@@ -75,12 +79,37 @@ fun TvScreen(
     session: Session,
     playback: PlaybackController,
     offlineMode: Boolean,
+    screensaverEnabled: Boolean = true,
+    screensaverMinutes: Int = 10,
     downloadedTracks: List<Track>,
     onPlayTracks: (List<Track>, Int) -> Unit,
 ) {
     var section by remember { mutableStateOf(TvSection.HOME) }
     var openAlbum by remember { mutableStateOf<Album?>(null) }
     val firstFocus = remember { FocusRequester() }
+    // Screensaver idle tracking (spec UI-15/9.11).
+    var idleResetKey by remember { mutableIntStateOf(0) }
+    var screensaverActive by remember { mutableStateOf(false) }
+    LaunchedEffect(
+        screensaverEnabled, screensaverMinutes, idleResetKey,
+    ) {
+        screensaverActive = false
+        if (screensaverEnabled) {
+            delay(screensaverMinutes.coerceIn(1, 60) * 60_000L)
+            screensaverActive = true
+        }
+    }
+    if (screensaverActive) {
+        TvScreensaver(
+            session = session,
+            playback = playback,
+            onExit = {
+                screensaverActive = false
+                idleResetKey++
+            },
+        )
+        return
+    }
 
     LaunchedEffect(Unit) {
         try {
@@ -91,7 +120,15 @@ fun TvScreen(
     }
     BackHandler(enabled = openAlbum != null) { openAlbum = null }
 
-    Row(modifier = Modifier.fillMaxSize()) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .onKeyEvent {
+                // Any remote interaction resets the idle timer.
+                idleResetKey++
+                false
+            },
+    ) {
         // Left vertical navigation (spec UI-15).
         Column(
             modifier = Modifier
@@ -690,6 +727,83 @@ private fun TvSyncedLyrics(lyrics: Lyrics, positionMs: Long) {
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp),
             )
+        }
+    }
+}
+
+/**
+ * TV screensaver (spec UI-15): album art + track info whose
+ * position changes every 30 seconds to avoid burn-in; music
+ * keeps playing and any remote key exits.
+ */
+@Composable
+private fun TvScreensaver(
+    session: Session,
+    playback: PlaybackController,
+    onExit: () -> Unit,
+) {
+    var positionIndex by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            positionIndex = (positionIndex + 1) % 4
+        }
+    }
+    val alignments = listOf(
+        Alignment.TopStart,
+        Alignment.TopEnd,
+        Alignment.BottomStart,
+        Alignment.BottomEnd,
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .onKeyEvent {
+                onExit()
+                true
+            }
+            .padding(48.dp),
+        contentAlignment = alignments[positionIndex],
+    ) {
+        val track = playback.currentTrack
+        Column {
+            Text(
+                text = stringResource(R.string.tv_screensaver_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (track != null) {
+                CoverImage(
+                    coverUrl = session.coverUrl(
+                        track.coverArtId, sizePx = 600,
+                    ),
+                    label = track.album ?: track.title,
+                    size = 220.dp,
+                )
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
+                track.artist?.let { artist ->
+                    Text(
+                        text = artist,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineLarge,
+                )
+            }
         }
     }
 }

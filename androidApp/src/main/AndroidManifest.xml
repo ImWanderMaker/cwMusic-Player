@@ -38,6 +38,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:label="@string/app_name">
             <intent-filter>
@@ -65,11 +66,12 @@
             </intent-filter>
         </service>
 
-        <!-- Home widget 4x1 (spec UI-12). -->
+        <!-- Home widgets 2x2/4x1/4x2/4x4 (spec UI-12), each with
+             per-instance design via the config activity. -->
         <receiver
             android:name=".widget.PlayerWidgetProvider"
             android:exported="true"
-            android:label="@string/app_name">
+            android:label="@string/widget_label_4x1">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -78,12 +80,54 @@
                 android:resource="@xml/widget_player_info" />
         </receiver>
         <receiver
+            android:name=".widget.PlayerWidget2x2Provider"
+            android:exported="true"
+            android:label="@string/widget_label_2x2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_2x2_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.PlayerWidget4x2Provider"
+            android:exported="true"
+            android:label="@string/widget_label_4x2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_4x2_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.PlayerWidget4x4Provider"
+            android:exported="true"
+            android:label="@string/widget_label_4x4">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_4x4_info" />
+        </receiver>
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_config_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <receiver
             android:name=".widget.WidgetControlReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="kr.ai.cw.music.widget.TOGGLE" />
                 <action android:name="kr.ai.cw.music.widget.NEXT" />
                 <action android:name="kr.ai.cw.music.widget.PREVIOUS" />
+                <action android:name="kr.ai.cw.music.widget.FAVORITE" />
             </intent-filter>
         </receiver>
     </application>

@@ -1,6 +1,7 @@
 package kr.ai.cw.music.ui
 
 import androidx.annotation.StringRes
+import androidx.activity.compose.BackHandler
 import kr.ai.cw.music.R
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -44,6 +45,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kr.ai.cw.music.data.AccentPreset
+import kr.ai.cw.music.data.StartScreen
+import kr.ai.cw.music.data.RoamingPolicy
+import kr.ai.cw.music.data.OrientationLock
+import kr.ai.cw.music.data.NetworkPolicy
+import kr.ai.cw.music.data.NetworkKind
+import kr.ai.cw.music.data.DownloadNetworkPolicy
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import kr.ai.cw.music.data.AudioSettings
 import kr.ai.cw.music.data.EQ_BAND_FREQUENCIES_HZ
 import kr.ai.cw.music.data.EQ_BUILT_IN_PRESETS
@@ -61,8 +70,13 @@ import kr.ai.cw.music.data.HomeSectionConfig
 import kr.ai.cw.music.data.SavedAccount
 import kr.ai.cw.music.playback.StreamCache
 import kr.ai.cw.music.data.ThemeMode
+import kr.ai.cw.music.data.AppLanguage
+import kr.ai.cw.music.data.EndPolicy
+import kr.ai.cw.music.data.LibrarySyncStatus
+import kr.ai.cw.music.data.MultiDeviceMode
+import kr.ai.cw.music.data.ServerFailurePolicy
 
-/** Settings categories that actually work in this phase (spec 9.1). */
+/** The 17 settings categories of spec 9.1, in spec order. */
 private enum class SettingsCategory(
     @StringRes val titleRes: Int,
     @StringRes val summaryRes: Int,
@@ -73,30 +87,40 @@ private enum class SettingsCategory(
         R.string.settings_cat_account_summary,
         R.string.settings_cat_account_keywords,
     ),
+    MULTI(
+        R.string.settings_cat_multi_title,
+        R.string.settings_cat_multi_summary,
+        R.string.settings_cat_multi_keywords,
+    ),
     PLAYBACK(
         R.string.settings_cat_playback_title,
         R.string.settings_cat_playback_summary,
         R.string.settings_cat_playback_keywords,
+    ),
+    QUALITY(
+        R.string.settings_cat_quality_title,
+        R.string.settings_cat_quality_summary,
+        R.string.settings_cat_quality_keywords,
     ),
     AUDIO(
         R.string.settings_cat_audio_title,
         R.string.settings_cat_audio_summary,
         R.string.settings_cat_audio_keywords,
     ),
-    OFFLINE(
-        R.string.settings_cat_offline_title,
-        R.string.settings_cat_offline_summary,
-        R.string.settings_cat_offline_keywords,
+    DOWNLOAD(
+        R.string.settings_cat_download_title,
+        R.string.settings_cat_download_summary,
+        R.string.settings_cat_download_keywords,
     ),
     STORAGE(
         R.string.settings_cat_storage_title,
         R.string.settings_cat_storage_summary,
         R.string.settings_cat_storage_keywords,
     ),
-    BACKUP(
-        R.string.settings_cat_backup_title,
-        R.string.settings_cat_backup_summary,
-        R.string.settings_cat_backup_keywords,
+    OFFLINE(
+        R.string.settings_cat_offline_title,
+        R.string.settings_cat_offline_summary,
+        R.string.settings_cat_offline_keywords,
     ),
     THEME(
         R.string.settings_cat_theme_title,
@@ -113,6 +137,21 @@ private enum class SettingsCategory(
         R.string.settings_cat_lyrics_summary,
         R.string.settings_cat_lyrics_keywords,
     ),
+    LIBRARY(
+        R.string.settings_cat_library_title,
+        R.string.settings_cat_library_summary,
+        R.string.settings_cat_library_keywords,
+    ),
+    LANGUAGE(
+        R.string.settings_cat_language_title,
+        R.string.settings_cat_language_summary,
+        R.string.settings_cat_language_keywords,
+    ),
+    BACKUP(
+        R.string.settings_cat_backup_title,
+        R.string.settings_cat_backup_summary,
+        R.string.settings_cat_backup_keywords,
+    ),
     DEVELOPER(
         R.string.settings_cat_developer_title,
         R.string.settings_cat_developer_summary,
@@ -123,15 +162,20 @@ private enum class SettingsCategory(
         R.string.settings_cat_info_summary,
         R.string.settings_cat_info_keywords,
     ),
+    EXIT(
+        R.string.settings_cat_exit_title,
+        R.string.settings_cat_exit_summary,
+        R.string.settings_cat_exit_keywords,
+    ),
 }
 
 /**
- * Settings (spec 9.1): searchable category list, only categories
- * whose items actually work, each with per-category reset to
- * defaults (phase 8). Reset touches settings only, never
- * accounts, downloads or server data (spec 9.1/9.12). The
- * developer category stays hidden until developer mode is on
- * (spec 9.6). The full 17 categories are still a later phase.
+ * Settings (spec 9.1): all 17 categories in spec order, each
+ * with working items and per-category reset to defaults. Reset
+ * touches settings only, never accounts, downloads or server
+ * data (spec 9.1/9.12). The developer category stays hidden
+ * until developer mode is on (spec 9.6), including from search.
+ * App exit is category 17 in the list (spec UI-19).
  */
 @Composable
 fun SettingsScreen(
@@ -143,13 +187,43 @@ fun SettingsScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     accentPreset: AccentPreset,
     onAccentPresetChange: (AccentPreset) -> Unit,
-    streamQualityKbps: Int,
-    onStreamQualityChange: (Int) -> Unit,
+    wifiQualityKbps: Int,
+    onWifiQualityChange: (Int) -> Unit,
+    mobileQualityKbps: Int,
+    onMobileQualityChange: (Int) -> Unit,
+    roamingPolicy: RoamingPolicy,
+    onRoamingPolicyChange: (RoamingPolicy) -> Unit,
+    downloadNetworkPolicy: DownloadNetworkPolicy,
+    onDownloadNetworkPolicyChange: (DownloadNetworkPolicy) -> Unit,
+    concurrentDownloads: Int,
+    onConcurrentDownloadsChange: (Int) -> Unit,
+    downloadSafTreeUri: String?,
+    onDownloadSafTreeChange: (String?) -> Unit,
+    onMoveExistingDownloads: () -> Unit,
+    customAccentArgb: Long,
+    onCustomAccentChange: (Long) -> Unit,
+    keepScreenOn: Boolean,
+    onKeepScreenOnChange: (Boolean) -> Unit,
+    orientationLock: OrientationLock,
+    onOrientationLockChange: (OrientationLock) -> Unit,
+    startScreen: StartScreen,
+    onStartScreenChange: (StartScreen) -> Unit,
+    doubleTapFavorite: Boolean,
+    onDoubleTapFavoriteChange: (Boolean) -> Unit,
+    previousAlways: Boolean,
+    onPreviousAlwaysChange: (Boolean) -> Unit,
+    lyricsFontScale: Float,
+    onLyricsFontScaleChange: (Float) -> Unit,
+    lyricsSyncOffsetMs: Long,
+    onLyricsSyncOffsetChange: (Long) -> Unit,
+    onExitApp: () -> Unit,
     audioSettings: AudioSettings,
     onAudioSettingsChange: (AudioSettings) -> Unit,
     userEqPresets: List<UserEqPreset>,
     onSaveUserEqPreset: (UserEqPreset) -> Unit,
     onDeleteUserEqPreset: (String) -> Unit,
+    eqDevicePresets: Map<String, String>,
+    onAssignEqDevicePreset: (String, String?) -> Unit,
     onSwitchAccount: (SavedAccount) -> Unit,
     onAddAccount: () -> Unit,
     onDeleteAccount: (SavedAccount) -> Unit,
@@ -172,11 +246,48 @@ fun SettingsScreen(
     detailedLogEnabled: Boolean,
     onDetailedLogChange: (Boolean) -> Unit,
     diagnostics: String,
+    gaplessEnabled: Boolean,
+    onGaplessChange: (Boolean) -> Unit,
+    endPolicy: EndPolicy,
+    onEndPolicyChange: (EndPolicy) -> Unit,
+    repeatDefault: String,
+    onRepeatDefaultChange: (String) -> Unit,
+    shuffleDefault: String,
+    onShuffleDefaultChange: (String) -> Unit,
+    serverFailurePolicy: ServerFailurePolicy,
+    onServerFailureChange: (ServerFailurePolicy) -> Unit,
+    appLanguage: AppLanguage,
+    onAppLanguageChange: (AppLanguage) -> Unit,
+    multiMode: MultiDeviceMode,
+    onMultiModeChange: (MultiDeviceMode) -> Unit,
+    connectServerUrl: String,
+    onConnectServerUrlChange: (String) -> Unit,
+    deviceName: String,
+    onDeviceNameChange: (String) -> Unit,
+    updateNotifyEnabled: Boolean,
+    onUpdateNotifyChange: (Boolean) -> Unit,
+    tvScreensaverEnabled: Boolean,
+    onTvScreensaverChange: (Boolean) -> Unit,
+    tvScreensaverMinutes: Int,
+    onTvScreensaverMinutesChange: (Int) -> Unit,
+    libraryStatus: LibrarySyncStatus,
+    libraryScope: String,
+    onSyncLibrary: (
+        Boolean,
+        (Int) -> Unit,
+        (LibrarySyncStatus?, String?) -> Unit,
+    ) -> Unit,
+    onDataAction: (String) -> String,
+    onFullReset: (Boolean) -> Unit,
+    onExportDiagnosticsZip: () -> ByteArray,
     onResetCategory: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<SettingsCategory?>(null) }
+    var confirmExit by remember { mutableStateOf(false) }
+    // Back from a category returns to the settings list first.
+    BackHandler(enabled = category != null) { category = null }
     val context = LocalContext.current
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -233,7 +344,13 @@ fun SettingsScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { category = item }
+                                    .clickable {
+                                        if (item == SettingsCategory.EXIT) {
+                                            confirmExit = true
+                                        } else {
+                                            category = item
+                                        }
+                                    }
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                             ) {
                                 Text(
@@ -257,11 +374,33 @@ fun SettingsScreen(
                 onAddAccount = onAddAccount,
                 onDeleteAccount = onDeleteAccount,
             )
-            SettingsCategory.PLAYBACK -> QualitySettings(
-                streamQualityKbps = streamQualityKbps,
-                onStreamQualityChange = onStreamQualityChange,
-                autoSelectEnabled = autoSelectEnabled,
-                onAutoSelectChange = onAutoSelectChange,
+            SettingsCategory.MULTI -> MultiDeviceSettings(
+                multiMode = multiMode,
+                onMultiModeChange = onMultiModeChange,
+                connectServerUrl = connectServerUrl,
+                onConnectServerUrlChange = onConnectServerUrlChange,
+                deviceName = deviceName,
+                onDeviceNameChange = onDeviceNameChange,
+            )
+            SettingsCategory.PLAYBACK -> PlaybackSettings(
+                gaplessEnabled = gaplessEnabled,
+                onGaplessChange = onGaplessChange,
+                endPolicy = endPolicy,
+                onEndPolicyChange = onEndPolicyChange,
+                previousAlways = previousAlways,
+                onPreviousAlwaysChange = onPreviousAlwaysChange,
+                repeatDefault = repeatDefault,
+                onRepeatDefaultChange = onRepeatDefaultChange,
+                shuffleDefault = shuffleDefault,
+                onShuffleDefaultChange = onShuffleDefaultChange,
+            )
+            SettingsCategory.QUALITY -> QualitySettings(
+                wifiQualityKbps = wifiQualityKbps,
+                onWifiQualityChange = onWifiQualityChange,
+                mobileQualityKbps = mobileQualityKbps,
+                onMobileQualityChange = onMobileQualityChange,
+                roamingPolicy = roamingPolicy,
+                onRoamingPolicyChange = onRoamingPolicyChange,
             )
             SettingsCategory.AUDIO -> AudioEffectSettings(
                 audioSettings = audioSettings,
@@ -269,12 +408,46 @@ fun SettingsScreen(
                 userEqPresets = userEqPresets,
                 onSaveUserEqPreset = onSaveUserEqPreset,
                 onDeleteUserEqPreset = onDeleteUserEqPreset,
+                eqDevicePresets = eqDevicePresets,
+                onAssignEqDevicePreset = onAssignEqDevicePreset,
+            )
+            SettingsCategory.DOWNLOAD -> OfflineSettings(
+                offlineMode = offlineMode,
+                onOfflineModeChange = onOfflineModeChange,
+                showOfflineSection = false,
+                showDownloadSection = true,
+                serverFailurePolicy = serverFailurePolicy,
+                onServerFailureChange = onServerFailureChange,
+                downloadLocation = downloadLocation,
+                onDownloadLocationChange = onDownloadLocationChange,
+                downloadNetworkPolicy = downloadNetworkPolicy,
+                onDownloadNetworkPolicyChange =
+                    onDownloadNetworkPolicyChange,
+                concurrentDownloads = concurrentDownloads,
+                onConcurrentDownloadsChange =
+                    onConcurrentDownloadsChange,
+                downloadSafTreeUri = downloadSafTreeUri,
+                onDownloadSafTreeChange = onDownloadSafTreeChange,
+                onMoveExistingDownloads = onMoveExistingDownloads,
             )
             SettingsCategory.OFFLINE -> OfflineSettings(
                 offlineMode = offlineMode,
                 onOfflineModeChange = onOfflineModeChange,
+                showOfflineSection = true,
+                showDownloadSection = false,
+                serverFailurePolicy = serverFailurePolicy,
+                onServerFailureChange = onServerFailureChange,
                 downloadLocation = downloadLocation,
                 onDownloadLocationChange = onDownloadLocationChange,
+                downloadNetworkPolicy = downloadNetworkPolicy,
+                onDownloadNetworkPolicyChange =
+                    onDownloadNetworkPolicyChange,
+                concurrentDownloads = concurrentDownloads,
+                onConcurrentDownloadsChange =
+                    onConcurrentDownloadsChange,
+                downloadSafTreeUri = downloadSafTreeUri,
+                onDownloadSafTreeChange = onDownloadSafTreeChange,
+                onMoveExistingDownloads = onMoveExistingDownloads,
             )
             SettingsCategory.STORAGE -> StorageSettings(
                 cacheEnabled = cacheEnabled,
@@ -291,6 +464,21 @@ fun SettingsScreen(
                 onThemeModeChange = onThemeModeChange,
                 accentPreset = accentPreset,
                 onAccentPresetChange = onAccentPresetChange,
+                customAccentArgb = customAccentArgb,
+                onCustomAccentChange = onCustomAccentChange,
+                keepScreenOn = keepScreenOn,
+                onKeepScreenOnChange = onKeepScreenOnChange,
+                orientationLock = orientationLock,
+                onOrientationLockChange = onOrientationLockChange,
+                startScreen = startScreen,
+                onStartScreenChange = onStartScreenChange,
+                doubleTapFavorite = doubleTapFavorite,
+                onDoubleTapFavoriteChange = onDoubleTapFavoriteChange,
+                tvScreensaverEnabled = tvScreensaverEnabled,
+                onTvScreensaverChange = onTvScreensaverChange,
+                tvScreensaverMinutes = tvScreensaverMinutes,
+                onTvScreensaverMinutesChange =
+                    onTvScreensaverMinutesChange,
             )
             SettingsCategory.HOME -> HomeSettings(
                 homeSections = homeSections,
@@ -299,11 +487,27 @@ fun SettingsScreen(
             SettingsCategory.LYRICS -> LyricsSettings(
                 externalLyricsChoice = externalLyricsChoice,
                 onExternalLyricsChoiceChange = onExternalLyricsChoiceChange,
+                fontScale = lyricsFontScale,
+                onFontScaleChange = onLyricsFontScaleChange,
+                syncOffsetMs = lyricsSyncOffsetMs,
+                onSyncOffsetChange = onLyricsSyncOffsetChange,
+            )
+            SettingsCategory.LIBRARY -> LibrarySettings(
+                libraryStatus = libraryStatus,
+                libraryScope = libraryScope,
+                onSyncLibrary = onSyncLibrary,
+                onDataAction = onDataAction,
+                onFullReset = onFullReset,
+            )
+            SettingsCategory.LANGUAGE -> LanguageSettings(
+                appLanguage = appLanguage,
+                onAppLanguageChange = onAppLanguageChange,
             )
             SettingsCategory.DEVELOPER -> DeveloperSettings(
                 detailedLogEnabled = detailedLogEnabled,
                 onDetailedLogChange = onDetailedLogChange,
                 diagnostics = diagnostics,
+                onExportDiagnosticsZip = onExportDiagnosticsZip,
                 onDisableDeveloperMode = {
                     onDeveloperModeChange(false)
                     category = null
@@ -312,14 +516,67 @@ fun SettingsScreen(
             SettingsCategory.INFO -> AppInfoSettings(
                 developerMode = developerMode,
                 onEnableDeveloperMode = { onDeveloperModeChange(true) },
+                updateNotifyEnabled = updateNotifyEnabled,
+                onUpdateNotifyChange = onUpdateNotifyChange,
             )
+            SettingsCategory.EXIT -> Column(
+                modifier = Modifier.padding(16.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_exit_note),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { confirmExit = true }) {
+                    Text(
+                        text = stringResource(
+                            R.string.settings_exit_button,
+                        ),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         }
+        }
+        if (confirmExit) {
+            AlertDialog(
+                onDismissRequest = { confirmExit = false },
+                title = {
+                    Text(stringResource(R.string.settings_exit_title))
+                },
+                text = {
+                    Text(
+                        stringResource(
+                            R.string.settings_exit_confirm,
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmExit = false
+                            onExitApp()
+                        },
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.settings_exit_button,
+                            ),
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmExit = false }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                },
+            )
         }
         val currentCategory = category
         if (currentCategory != null &&
             currentCategory != SettingsCategory.ACCOUNT &&
             currentCategory != SettingsCategory.BACKUP &&
-            currentCategory != SettingsCategory.INFO
+            currentCategory != SettingsCategory.INFO &&
+            currentCategory != SettingsCategory.EXIT
         ) {
             CategoryResetButton(
                 categoryTitle = stringResource(currentCategory.titleRes),
@@ -454,14 +711,49 @@ private fun HomeSettings(
 private fun LyricsSettings(
     externalLyricsChoice: Boolean?,
     onExternalLyricsChoiceChange: (Boolean) -> Unit,
+    fontScale: Float,
+    onFontScaleChange: (Float) -> Unit,
+    syncOffsetMs: Long,
+    onSyncOffsetChange: (Long) -> Unit,
 ) {
     val context = LocalContext.current
     val store = remember { ExternalLyricsStore(context) }
     var blockedCount by remember { mutableStateOf(store.blockedCount()) }
     var message by remember { mutableStateOf<String?>(null) }
 
-    Column {
+    Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+    ) {
         SectionTitle(stringResource(R.string.settings_lyrics_title))
+        Text(
+            text = stringResource(
+                R.string.settings_lyrics_font_size_title,
+            ),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        Slider(
+            value = fontScale,
+            onValueChange = onFontScaleChange,
+            valueRange = 0.8f..1.6f,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Text(
+            text = stringResource(
+                R.string.settings_lyrics_sync_offset_title,
+            ) + " · " + stringResource(
+                R.string.settings_lyrics_sync_offset_value,
+                syncOffsetMs.toInt(),
+            ),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        Slider(
+            value = syncOffsetMs.toFloat(),
+            onValueChange = { onSyncOffsetChange(it.toLong()) },
+            valueRange = -5_000f..5_000f,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -529,17 +821,42 @@ private fun LyricsSettings(
 }
 
 /**
- * Developer options (spec 9.6, phase 8 minimum): diagnostics
- * without secrets, detailed-log toggle, turn developer mode off.
- * ZIP report export is a later phase (TODO).
+ * Developer options (spec 9.6): diagnostics without secrets,
+ * detailed-log toggle, ZIP report export through the system
+ * file picker, turn developer mode off.
  */
 @Composable
 private fun DeveloperSettings(
     detailedLogEnabled: Boolean,
     onDetailedLogChange: (Boolean) -> Unit,
     diagnostics: String,
+    onExportDiagnosticsZip: () -> ByteArray,
     onDisableDeveloperMode: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var zipMessage by remember { mutableStateOf<String?>(null) }
+    val zipLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            zipMessage = try {
+                val bytes = withContext(Dispatchers.IO) {
+                    onExportDiagnosticsZip()
+                }
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver
+                        .openOutputStream(uri)
+                        ?: throw IllegalStateException("open failed")
+                    output.use { it.write(bytes) }
+                }
+                context.getString(R.string.settings_dev_zip_done)
+            } catch (e: Exception) {
+                context.getString(R.string.settings_dev_zip_failed)
+            }
+        }
+    }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "dev-title") {
             SectionTitle(stringResource(R.string.settings_dev_title))
@@ -579,6 +896,34 @@ private fun DeveloperSettings(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
+        item(key = "dev-zip") {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_dev_zip_note),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton(
+                    onClick = {
+                        zipLauncher.launch("cwmusic-diagnostics.zip")
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_dev_zip_button))
+                }
+                TextButton(
+                    onClick = {
+                        kr.ai.cw.music.data.DiagnosticsLog.clear(context)
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_dev_log_clear))
+                }
+                zipMessage?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
         item(key = "dev-disable") {
             TextButton(
                 onClick = onDisableDeveloperMode,
@@ -603,13 +948,22 @@ private fun AccountSettings(
             onDismissRequest = { deleteTarget = null },
             title = { Text(stringResource(R.string.settings_account_delete_title)) },
             text = {
-                Text(
-                    stringResource(
-                        R.string.settings_account_delete_confirm,
-                        target.server.name,
-                        target.credentials.username,
-                    ),
-                )
+                Column {
+                    Text(
+                        stringResource(
+                            R.string.settings_account_delete_confirm,
+                            target.server.name,
+                            target.credentials.username,
+                        ),
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.account_delete_data_note,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
             },
             confirmButton = {
                 TextButton(
@@ -749,46 +1103,48 @@ fun AccountPanel(
     )
 }
 
+/**
+ * Streaming quality (spec 3.1): Wi-Fi and mobile caps are
+ * separate (defaults original / 320kbps), roaming is blocked by
+ * default, and -1 is Auto. Changing a value while playing
+ * resumes the current track at the same position (caller).
+ */
 @Composable
 private fun QualitySettings(
-    streamQualityKbps: Int,
-    onStreamQualityChange: (Int) -> Unit,
-    autoSelectEnabled: Boolean,
-    onAutoSelectChange: (Boolean) -> Unit,
+    wifiQualityKbps: Int,
+    onWifiQualityChange: (Int) -> Unit,
+    mobileQualityKbps: Int,
+    onMobileQualityChange: (Int) -> Unit,
+    roamingPolicy: RoamingPolicy,
+    onRoamingPolicyChange: (RoamingPolicy) -> Unit,
 ) {
-    // Spec 3.1 options; 0 = original. Wi-Fi/mobile split is TODO.
-    val options = listOf(0, 320, 256, 192, 128, 96, 64)
+    val context = LocalContext.current
+    val options = listOf(0, 320, 256, 192, 128, 96, 64, -1)
+    val originalLabel = stringResource(R.string.settings_quality_original)
+    val autoLabel = stringResource(R.string.settings_quality_auto)
+    val networkLabel = stringResource(
+        when (NetworkPolicy.currentKind(context)) {
+            NetworkKind.WIFI -> R.string.network_wifi
+            NetworkKind.MOBILE -> R.string.network_mobile
+            NetworkKind.ROAMING -> R.string.network_roaming
+            NetworkKind.OFFLINE -> R.string.network_offline
+            NetworkKind.OTHER -> R.string.network_other
+        },
+    )
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "quality-title") {
             SectionTitle(stringResource(R.string.settings_quality_title))
         }
-        item(key = "auto-select-toggle") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(
-                            R.string.settings_auto_select_title,
-                        ),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.settings_auto_select_note,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = autoSelectEnabled,
-                    onCheckedChange = onAutoSelectChange,
-                )
-            }
+        item(key = "quality-network") {
+            Text(
+                text = stringResource(
+                    R.string.settings_quality_current_network,
+                    networkLabel,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
         item(key = "quality-note") {
             Text(
@@ -797,24 +1153,54 @@ private fun QualitySettings(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-        items(options, key = { it }) { kbps ->
+        item(key = "wifi-title") {
+            SectionTitle(stringResource(R.string.settings_quality_wifi))
+        }
+        items(options, key = { "wifi-$it" }) { kbps ->
+            QualityOptionRow(
+                kbps = kbps,
+                selected = wifiQualityKbps == kbps,
+                originalLabel = originalLabel,
+                autoLabel = autoLabel,
+            ) { onWifiQualityChange(kbps) }
+        }
+        item(key = "mobile-title") {
+            SectionTitle(stringResource(R.string.settings_quality_mobile))
+        }
+        items(options, key = { "mobile-$it" }) { kbps ->
+            QualityOptionRow(
+                kbps = kbps,
+                selected = mobileQualityKbps == kbps,
+                originalLabel = originalLabel,
+                autoLabel = autoLabel,
+            ) { onMobileQualityChange(kbps) }
+        }
+        item(key = "roaming-title") {
+            SectionTitle(stringResource(R.string.settings_quality_roaming))
+        }
+        items(
+            listOf(
+                RoamingPolicy.BLOCK to R.string.settings_roaming_block,
+                RoamingPolicy.USE_MOBILE_QUALITY to
+                    R.string.settings_roaming_use_mobile,
+                RoamingPolicy.USE_WIFI_QUALITY to
+                    R.string.settings_roaming_use_wifi,
+            ),
+            key = { "roaming-" + it.first.name },
+        ) { option ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onStreamQualityChange(kbps) }
+                    .clickable { onRoamingPolicyChange(option.first) }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RadioButton(
-                    selected = streamQualityKbps == kbps,
-                    onClick = { onStreamQualityChange(kbps) },
+                    selected = roamingPolicy == option.first,
+                    onClick = { onRoamingPolicyChange(option.first) },
                 )
                 Text(
-                    text = if (kbps == 0) {
-                        stringResource(R.string.settings_quality_original)
-                    } else {
-                        stringResource(R.string.settings_quality_kbps, kbps)
-                    },
+                    text = stringResource(option.second),
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(start = 8.dp),
                 )
@@ -824,14 +1210,110 @@ private fun QualitySettings(
 }
 
 @Composable
+private fun QualityOptionRow(
+    kbps: Int,
+    selected: Boolean,
+    originalLabel: String,
+    autoLabel: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(
+            text = when {
+                kbps == 0 -> originalLabel
+                kbps < 0 -> autoLabel
+                else -> stringResource(
+                    R.string.settings_quality_kbps, kbps,
+                )
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+}
+
+
+/**
+ * Offline mode + downloads (spec 4.1/4.2): storage location
+ * (app-private / shared Music / SAF custom folder incl. SD),
+ * moving existing files, network policy and concurrency.
+ */
+@Composable
 private fun OfflineSettings(
     offlineMode: Boolean,
     onOfflineModeChange: (Boolean) -> Unit,
+    showOfflineSection: Boolean = true,
+    showDownloadSection: Boolean = true,
+    serverFailurePolicy: ServerFailurePolicy =
+        ServerFailurePolicy.AUTO_OFFLINE,
+    onServerFailureChange: (ServerFailurePolicy) -> Unit = {},
     downloadLocation: DownloadLocation,
     onDownloadLocationChange: (DownloadLocation) -> Unit,
+    downloadNetworkPolicy: DownloadNetworkPolicy,
+    onDownloadNetworkPolicyChange: (DownloadNetworkPolicy) -> Unit,
+    concurrentDownloads: Int,
+    onConcurrentDownloadsChange: (Int) -> Unit,
+    downloadSafTreeUri: String?,
+    onDownloadSafTreeChange: (String?) -> Unit,
+    onMoveExistingDownloads: () -> Unit,
 ) {
-    // Resolved before the LazyColumn DSL block, which is not a
-    // composable context.
+    val context = LocalContext.current
+    var confirmMove by remember { mutableStateOf(false) }
+    val safLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            // Persist read/write so downloads survive reboot and
+            // SD-card reinsertion (spec 4.1).
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        android.content.Intent
+                            .FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            } catch (e: Exception) {
+                // Permission may already be held.
+            }
+            onDownloadSafTreeChange(uri.toString())
+            onDownloadLocationChange(DownloadLocation.CUSTOM_SAF)
+        }
+    }
+    if (confirmMove) {
+        AlertDialog(
+            onDismissRequest = { confirmMove = false },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.settings_move_existing_button,
+                    ),
+                )
+            },
+            text = {
+                Text(stringResource(R.string.settings_move_confirm))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmMove = false
+                        onMoveExistingDownloads()
+                    },
+                ) { Text(stringResource(R.string.common_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmMove = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
     val appPrivateTitle =
         stringResource(R.string.settings_download_location_app_private_title)
     val appPrivateNote =
@@ -840,7 +1322,12 @@ private fun OfflineSettings(
         stringResource(R.string.settings_download_location_shared_title)
     val sharedNote =
         stringResource(R.string.settings_download_location_shared_note)
+    val customTitle =
+        stringResource(R.string.settings_download_location_custom_title)
+    val customNote =
+        stringResource(R.string.settings_download_location_custom_note)
     LazyColumn(modifier = Modifier.fillMaxSize()) {
+        if (showOfflineSection) {
         item(key = "offline-title") {
             SectionTitle(stringResource(R.string.settings_offline_title))
         }
@@ -868,6 +1355,42 @@ private fun OfflineSettings(
                 Switch(checked = offlineMode, onCheckedChange = onOfflineModeChange)
             }
         }
+        item(key = "failure-title") {
+            SectionTitle(
+                stringResource(R.string.settings_offline_failure_title),
+            )
+        }
+        items(
+            listOf(
+                ServerFailurePolicy.AUTO_OFFLINE to
+                    R.string.settings_offline_failure_auto,
+                ServerFailurePolicy.STOP to
+                    R.string.settings_offline_failure_stop,
+                ServerFailurePolicy.ASK to
+                    R.string.settings_offline_failure_ask,
+            ),
+            key = { "failure-" + it.first.name },
+        ) { option ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onServerFailureChange(option.first) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = serverFailurePolicy == option.first,
+                    onClick = { onServerFailureChange(option.first) },
+                )
+                Text(
+                    text = stringResource(option.second),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+        }
+        if (showDownloadSection) {
         item(key = "location-title") {
             SectionTitle(
                 stringResource(R.string.settings_download_location_title),
@@ -888,19 +1411,39 @@ private fun OfflineSettings(
                     (appPrivateTitle to appPrivateNote),
                 DownloadLocation.SHARED_MUSIC to
                     (sharedTitle to sharedNote),
+                DownloadLocation.CUSTOM_SAF to
+                    (customTitle to customNote),
             ),
             key = { "location-" + it.first.name },
         ) { option ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onDownloadLocationChange(option.first) }
+                    .clickable {
+                        if (option.first ==
+                            DownloadLocation.CUSTOM_SAF &&
+                            downloadSafTreeUri == null
+                        ) {
+                            safLauncher.launch(null)
+                        } else {
+                            onDownloadLocationChange(option.first)
+                        }
+                    }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RadioButton(
                     selected = downloadLocation == option.first,
-                    onClick = { onDownloadLocationChange(option.first) },
+                    onClick = {
+                        if (option.first ==
+                            DownloadLocation.CUSTOM_SAF &&
+                            downloadSafTreeUri == null
+                        ) {
+                            safLauncher.launch(null)
+                        } else {
+                            onDownloadLocationChange(option.first)
+                        }
+                    },
                 )
                 Column(modifier = Modifier.padding(start = 8.dp)) {
                     Text(
@@ -915,8 +1458,117 @@ private fun OfflineSettings(
                 }
             }
         }
+        item(key = "saf-pick") {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Text(
+                    text = if (downloadSafTreeUri != null) {
+                        stringResource(
+                            R.string.settings_saf_picked,
+                            Uri.parse(downloadSafTreeUri)
+                                .lastPathSegment ?: downloadSafTreeUri,
+                        )
+                    } else {
+                        stringResource(R.string.settings_saf_none)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = { safLauncher.launch(null) }) {
+                    Text(stringResource(R.string.settings_saf_pick_button))
+                }
+                TextButton(onClick = { confirmMove = true }) {
+                    Text(
+                        stringResource(
+                            R.string.settings_move_existing_button,
+                        ),
+                    )
+                }
+            }
+        }
+        item(key = "download-network-title") {
+            SectionTitle(
+                stringResource(
+                    R.string.settings_download_network_title,
+                ),
+            )
+        }
+        item(key = "download-network-note") {
+            Text(
+                text = stringResource(
+                    R.string.settings_download_network_note,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        items(
+            listOf(
+                DownloadNetworkPolicy.WIFI_ONLY to
+                    R.string.settings_download_policy_wifi_only,
+                DownloadNetworkPolicy.WIFI_OR_MOBILE to
+                    R.string.settings_download_policy_wifi_mobile,
+                DownloadNetworkPolicy.ANY to
+                    R.string.settings_download_policy_any,
+            ),
+            key = { "dlnet-" + it.first.name },
+        ) { option ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onDownloadNetworkPolicyChange(option.first)
+                    }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = downloadNetworkPolicy == option.first,
+                    onClick = {
+                        onDownloadNetworkPolicyChange(option.first)
+                    },
+                )
+                Text(
+                    text = stringResource(option.second),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+        item(key = "concurrent-title") {
+            SectionTitle(
+                stringResource(
+                    R.string.settings_concurrent_downloads_title,
+                ),
+            )
+        }
+        item(key = "concurrent-row") {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                (1..5).forEach { count ->
+                    TextButton(
+                        onClick = {
+                            onConcurrentDownloadsChange(count)
+                        },
+                    ) {
+                        Text(
+                            text = count.toString(),
+                            color = if (concurrentDownloads == count) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        }
     }
 }
+
 
 /**
  * Storage & streaming cache (spec 9.4, phase 7): on/off, cap
@@ -1023,6 +1675,62 @@ private fun StorageSettings(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(start = 8.dp),
                 )
+            }
+        }
+        item(key = "cache-custom") {
+            var customText by remember {
+                mutableStateOf(cacheLimitGb.toString())
+            }
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                val freeBytes = remember {
+                    try {
+                        context.filesDir.usableSpace
+                    } catch (e: Exception) {
+                        -1L
+                    }
+                }
+                if (freeBytes >= 0L) {
+                    Text(
+                        text = stringResource(
+                            R.string.settings_storage_free,
+                            formatCacheBytes(freeBytes),
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (freeBytes < 1024L * 1024L * 1024L) {
+                        Text(
+                            text = stringResource(
+                                R.string.settings_storage_low_warning,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                SectionTitle(
+                    stringResource(R.string.settings_cache_custom_title),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = customText,
+                        onValueChange = { customText = it },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            customText.toIntOrNull()
+                                ?.coerceIn(1, 500)
+                                ?.let(onCacheLimitGbChange)
+                        },
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.settings_cache_custom_apply,
+                            ),
+                        )
+                    }
+                }
             }
         }
         item(key = "cache-clear") {
@@ -1161,6 +1869,8 @@ private fun BackupSettings(
 private fun AppInfoSettings(
     developerMode: Boolean,
     onEnableDeveloperMode: () -> Unit,
+    updateNotifyEnabled: Boolean,
+    onUpdateNotifyChange: (Boolean) -> Unit,
 ) {
     var versionTaps by remember { mutableStateOf(0) }
     var devMessage by remember { mutableStateOf<String?>(null) }
@@ -1222,6 +1932,119 @@ private fun AppInfoSettings(
                 }
             }
         }
+        item(key = "info-update") {
+            val scope = rememberCoroutineScope()
+            var checking by remember { mutableStateOf(false) }
+            var updateMessage by remember { mutableStateOf<String?>(null) }
+            var releaseUrl by remember { mutableStateOf<String?>(null) }
+            var releaseNotes by remember { mutableStateOf<String?>(null) }
+            val channelLabel = stringResource(
+                if (kr.ai.cw.music.data.UpdateChecker.isBeta(versionName)) {
+                    R.string.settings_info_channel_beta
+                } else {
+                    R.string.settings_info_channel_stable
+                },
+            )
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                SectionTitle(
+                    stringResource(R.string.settings_info_update_title),
+                )
+                Text(
+                    text = stringResource(
+                        R.string.settings_info_version_channel,
+                        versionName, channelLabel,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(
+                            R.string.settings_info_update_notify,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = updateNotifyEnabled,
+                        onCheckedChange = onUpdateNotifyChange,
+                    )
+                }
+                TextButton(
+                    enabled = !checking,
+                    onClick = {
+                        checking = true
+                        updateMessage = null
+                        releaseUrl = null
+                        releaseNotes = null
+                        scope.launch {
+                            when (
+                                val result = kr.ai.cw.music.data
+                                    .UpdateChecker.check(versionName)
+                            ) {
+                                is kr.ai.cw.music.data
+                                    .UpdateCheckResult.UpToDate ->
+                                    updateMessage = context.getString(
+                                        R.string
+                                            .settings_info_update_latest,
+                                        versionName,
+                                    )
+                                is kr.ai.cw.music.data
+                                    .UpdateCheckResult.Available -> {
+                                    updateMessage = context.getString(
+                                        R.string
+                                            .settings_info_update_available,
+                                        result.release.version,
+                                    )
+                                    releaseUrl = result.release.pageUrl
+                                        .takeIf { it.isNotEmpty() }
+                                    releaseNotes = result.release.notes
+                                        .takeIf { it.isNotBlank() }
+                                }
+                                is kr.ai.cw.music.data
+                                    .UpdateCheckResult.Failed ->
+                                    updateMessage = context.getString(
+                                        R.string
+                                            .settings_info_update_failed,
+                                    )
+                            }
+                            checking = false
+                        }
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            if (checking) {
+                                R.string.settings_info_update_checking
+                            } else {
+                                R.string.settings_info_update_check
+                            },
+                        ),
+                    )
+                }
+                updateMessage?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                releaseNotes?.let { notes ->
+                    Text(
+                        text = notes,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                }
+                releaseUrl?.let { url ->
+                    TextButton(onClick = { uriHandler.openUri(url) }) {
+                        Text(
+                            stringResource(
+                                R.string.settings_info_update_open,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
         item(key = "info-github") {
             TextButton(
                 onClick = {
@@ -1245,18 +2068,36 @@ private fun AppInfoSettings(
     }
 }
 
+/**
+ * Theme & screen (spec UI-17/UI-18, 9.1 category 9): black /
+ * white / system, accent presets plus a custom color picker
+ * (last applied wins), keep-screen-on, orientation lock, start
+ * screen, double-tap favorite and previous-track rule.
+ */
 @Composable
 private fun ThemeSettings(
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     accentPreset: AccentPreset,
     onAccentPresetChange: (AccentPreset) -> Unit,
+    customAccentArgb: Long,
+    onCustomAccentChange: (Long) -> Unit,
+    keepScreenOn: Boolean,
+    onKeepScreenOnChange: (Boolean) -> Unit,
+    orientationLock: OrientationLock,
+    onOrientationLockChange: (OrientationLock) -> Unit,
+    startScreen: StartScreen,
+    onStartScreenChange: (StartScreen) -> Unit,
+    doubleTapFavorite: Boolean,
+    onDoubleTapFavoriteChange: (Boolean) -> Unit,
+    tvScreensaverEnabled: Boolean,
+    onTvScreensaverChange: (Boolean) -> Unit,
+    tvScreensaverMinutes: Int,
+    onTvScreensaverMinutesChange: (Int) -> Unit,
 ) {
     val blackLabel = stringResource(R.string.settings_theme_black)
     val whiteLabel = stringResource(R.string.settings_theme_white)
     val systemLabel = stringResource(R.string.settings_theme_system)
-    // AccentPreset.label is the stored Korean name; display text
-    // comes from resources instead.
     val accentLabel = when (accentPreset) {
         AccentPreset.ORANGE -> stringResource(R.string.settings_accent_orange)
         AccentPreset.RED -> stringResource(R.string.settings_accent_red)
@@ -1266,7 +2107,29 @@ private fun ThemeSettings(
         AccentPreset.TEAL -> stringResource(R.string.settings_accent_teal)
         AccentPreset.GREEN -> stringResource(R.string.settings_accent_green)
     }
-    Column {
+    var showCustomPicker by remember { mutableStateOf(false) }
+    val customSelected = customAccentArgb != -1L
+
+    if (showCustomPicker) {
+        CustomAccentDialog(
+            initialArgb = if (customSelected) {
+                customAccentArgb
+            } else {
+                accentPreset.argb
+            },
+            onDismiss = { showCustomPicker = false },
+            onPick = { argb ->
+                onCustomAccentChange(argb)
+                showCustomPicker = false
+            },
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+    ) {
         SectionTitle(stringResource(R.string.settings_theme_title))
         listOf(
             ThemeMode.BLACK to blackLabel,
@@ -1299,7 +2162,7 @@ private fun ThemeSettings(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             AccentPreset.entries.forEach { preset ->
-                val selected = accentPreset == preset
+                val selected = !customSelected && accentPreset == preset
                 Box(
                     modifier = Modifier
                         .size(40.dp)
@@ -1322,23 +2185,270 @@ private fun ThemeSettings(
                     }
                 }
             }
+            // Direct selection sits next to the presets (UI-17).
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (customSelected) {
+                            Color(customAccentArgb)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                    )
+                    .border(
+                        width = if (customSelected) 3.dp else 1.dp,
+                        color = if (customSelected) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        },
+                        shape = CircleShape,
+                    )
+                    .clickable { showCustomPicker = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (customSelected) "✓" else "+",
+                    color = if (customSelected) {
+                        Color.White
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                )
+            }
         }
+        TextButton(
+            onClick = { showCustomPicker = true },
+            modifier = Modifier.padding(horizontal = 8.dp),
+        ) { Text(stringResource(R.string.settings_accent_custom_pick)) }
         Text(
-            text = stringResource(
-                R.string.settings_accent_selected,
-                accentLabel,
-            ),
+            text = if (customSelected) {
+                stringResource(R.string.settings_accent_custom_selected)
+            } else {
+                stringResource(
+                    R.string.settings_accent_selected,
+                    accentLabel,
+                )
+            },
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
+
+        SectionTitle(stringResource(R.string.settings_start_screen_title))
+        listOf(
+            StartScreen.LAST to R.string.settings_start_last,
+            StartScreen.HOME to R.string.tab_home,
+            StartScreen.SEARCH to R.string.tab_search,
+            StartScreen.LIBRARY to R.string.tab_library,
+            StartScreen.PLAYLISTS to R.string.tab_playlists,
+            StartScreen.DOWNLOADS to R.string.tab_downloads,
+        ).forEach { (value, labelRes) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onStartScreenChange(value) }
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = startScreen == value,
+                    onClick = { onStartScreenChange(value) },
+                )
+                Text(
+                    text = stringResource(labelRes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+
+        SectionTitle(stringResource(R.string.settings_orientation_title))
+        listOf(
+            OrientationLock.AUTO to R.string.settings_orientation_auto,
+            OrientationLock.PORTRAIT to
+                R.string.settings_orientation_portrait,
+            OrientationLock.LANDSCAPE to
+                R.string.settings_orientation_landscape,
+        ).forEach { (value, labelRes) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOrientationLockChange(value) }
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = orientationLock == value,
+                    onClick = { onOrientationLockChange(value) },
+                )
+                Text(
+                    text = stringResource(labelRes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+
+        SettingsToggleRow(
+            titleRes = R.string.settings_keep_screen_on_title,
+            noteRes = R.string.settings_keep_screen_on_note,
+            checked = keepScreenOn,
+            onCheckedChange = onKeepScreenOnChange,
+        )
+        SettingsToggleRow(
+            titleRes = R.string.settings_double_tap_favorite_title,
+            noteRes = R.string.settings_double_tap_favorite_note,
+            checked = doubleTapFavorite,
+            onCheckedChange = onDoubleTapFavoriteChange,
+        )
+        SettingsToggleRow(
+            titleRes = R.string.settings_tv_screensaver_title,
+            noteRes = R.string.settings_tv_screensaver_note,
+            checked = tvScreensaverEnabled,
+            onCheckedChange = onTvScreensaverChange,
+        )
+        if (tvScreensaverEnabled) {
+            Text(
+                text = stringResource(
+                    R.string.settings_tv_screensaver_minutes,
+                    tvScreensaverMinutes,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            Slider(
+                value = tvScreensaverMinutes.toFloat(),
+                onValueChange = {
+                    onTvScreensaverMinutesChange(it.toInt().coerceIn(1, 60))
+                },
+                valueRange = 1f..30f,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
     }
 }
+
+@Composable
+private fun SettingsToggleRow(
+    titleRes: Int,
+    noteRes: Int,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(titleRes),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = stringResource(noteRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * Custom accent picker (spec UI-17): HSV sliders with a live
+ * preview. Applying stores one ARGB value; presets remain
+ * available and whichever was applied last is used.
+ */
+@Composable
+private fun CustomAccentDialog(
+    initialArgb: Long,
+    onDismiss: () -> Unit,
+    onPick: (Long) -> Unit,
+) {
+    val initial = remember(initialArgb) {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(
+            initialArgb.toInt(), hsv,
+        )
+        hsv
+    }
+    var hue by remember { mutableStateOf(initial[0]) }
+    var saturation by remember { mutableStateOf(initial[1]) }
+    var brightness by remember { mutableStateOf(initial[2]) }
+    val pickedArgb = android.graphics.Color.HSVToColor(
+        floatArrayOf(hue, saturation, brightness),
+    ).toLong() and 0xFFFFFFFFL
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(stringResource(R.string.settings_accent_custom_pick))
+        },
+        text = {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(Color(pickedArgb)),
+                )
+                Text(
+                    text = stringResource(R.string.settings_accent_hue),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+                Slider(
+                    value = hue,
+                    onValueChange = { hue = it },
+                    valueRange = 0f..360f,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.settings_accent_saturation,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Slider(
+                    value = saturation,
+                    onValueChange = { saturation = it },
+                    valueRange = 0f..1f,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.settings_accent_brightness,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Slider(
+                    value = brightness,
+                    onValueChange = { brightness = it },
+                    valueRange = 0.2f..1f,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onPick(pickedArgb) }) {
+                Text(stringResource(R.string.common_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        },
+    )
+}
+
 
 /**
  * Audio effects (spec 3.1, phase 6): own 10-band EQ (+/-12 dB,
  * preamp, built-in + user presets) and ReplayGain mode. Changes
  * persist and apply to current playback immediately via the
- * caller. Output-device-specific presets are TODO.
+ * caller. Output-device presets apply automatically (3.1).
  */
 @Composable
 private fun AudioEffectSettings(
@@ -1347,6 +2457,8 @@ private fun AudioEffectSettings(
     userEqPresets: List<UserEqPreset>,
     onSaveUserEqPreset: (UserEqPreset) -> Unit,
     onDeleteUserEqPreset: (String) -> Unit,
+    eqDevicePresets: Map<String, String>,
+    onAssignEqDevicePreset: (String, String?) -> Unit,
 ) {
     var showSavePreset by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
@@ -1590,6 +2702,81 @@ private fun AudioEffectSettings(
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(0.2f),
                 )
+            }
+        }
+        item(key = "eq-device-title") {
+            SectionTitle(
+                stringResource(R.string.settings_eq_device_title),
+            )
+        }
+        item(key = "eq-device-note") {
+            Text(
+                text = stringResource(
+                    R.string.settings_eq_device_note,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(
+                    horizontal = 16.dp, vertical = 4.dp,
+                ),
+            )
+        }
+        items(
+            listOf(
+                "speaker" to R.string.settings_eq_device_speaker,
+                "bluetooth" to R.string.settings_eq_device_bluetooth,
+                "wired" to R.string.settings_eq_device_wired,
+                "usb" to R.string.settings_eq_device_usb,
+            ),
+            key = { "eq-device-" + it.first },
+        ) { device ->
+            val assigned = eqDevicePresets[device.first]
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(device.second),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = assigned ?: stringResource(
+                            R.string.settings_eq_device_none,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        onAssignEqDevicePreset(
+                            device.first, eq.presetName,
+                        )
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string
+                                .settings_eq_device_assign_current,
+                        ),
+                    )
+                }
+                if (assigned != null) {
+                    TextButton(
+                        onClick = {
+                            onAssignEqDevicePreset(device.first, null)
+                        },
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.settings_eq_device_clear,
+                            ),
+                        )
+                    }
+                }
             }
         }
         item(key = "rg-title") {

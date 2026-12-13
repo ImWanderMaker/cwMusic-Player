@@ -1,8 +1,18 @@
 package kr.ai.cw.music.shared.navidrome
 
 import io.ktor.client.HttpClient
+import io.ktor.client.request.delete
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.client.request.forms.submitForm
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import io.ktor.http.content.TextContent
 import io.ktor.http.parameters
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
@@ -18,6 +28,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kr.ai.cw.music.shared.model.Album
 import kr.ai.cw.music.shared.model.AlbumDetail
+import kr.ai.cw.music.shared.model.ArtistInfo
+import kr.ai.cw.music.shared.model.Genre
+import kr.ai.cw.music.shared.model.Share
+import kr.ai.cw.music.shared.model.UserRoles
 import kr.ai.cw.music.shared.model.AlbumListType
 import kr.ai.cw.music.shared.model.Artist
 import kr.ai.cw.music.shared.model.ArtistDetail
@@ -205,6 +219,8 @@ internal fun parseArtist(obj: JsonObject): Artist? {
         name = name,
         albumCount = obj.int("albumCount"),
         coverArtId = obj.str("coverArt"),
+        starred = obj["starred"] != null,
+        rating = obj.int("userRating"),
     )
 }
 
@@ -220,6 +236,22 @@ internal fun parseAlbum(obj: JsonObject): Album? {
         songCount = obj.int("songCount"),
         durationSeconds = obj.long("duration"),
         coverArtId = obj.str("coverArt"),
+        albumArtist = obj.str("albumArtist") ?: try {
+            obj["albumArtists"]?.jsonArray?.firstOrNull()
+                ?.jsonObject?.str("name")
+        } catch (e: Exception) {
+            null
+        },
+        genre = obj.str("genre") ?: try {
+            obj["genres"]?.jsonArray?.firstOrNull()
+                ?.jsonObject?.str("name")
+        } catch (e: Exception) {
+            null
+        },
+        playCount = obj.int("playCount"),
+        created = obj.str("created"),
+        starred = obj["starred"] != null,
+        rating = obj.int("userRating"),
     )
 }
 
@@ -269,6 +301,15 @@ internal fun parseTrack(obj: JsonObject): Track? {
         replayGainAlbumDb = replayGain?.double("albumGain"),
         replayGainTrackPeak = replayGain?.double("trackPeak"),
         replayGainAlbumPeak = replayGain?.double("albumPeak"),
+        sizeBytes = obj.long("size"),
+        contentType = obj.str("contentType"),
+        samplingRateHz = obj.int("samplingRate"),
+        bitDepth = obj.int("bitDepth"),
+        channelCount = obj.int("channelCount"),
+        bpm = obj.int("bpm"),
+        composer = obj.str("composer"),
+        created = obj.str("created"),
+        played = obj.str("played"),
     )
 }
 
@@ -417,6 +458,7 @@ internal fun parsePlaylist(obj: JsonObject): Playlist? {
         coverArtId = obj.str("coverArt"),
         created = obj.str("created"),
         changed = obj.str("changed"),
+        readOnly = obj.bool("readonly") ?: false,
     )
 }
 
@@ -517,6 +559,162 @@ internal fun parsePlainLyricsResponse(body: String): NavidromeResult<Lyrics?> =
         }
     }
 
+
+internal fun parseGenresResponse(body: String): NavidromeResult<List<Genre>> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> NavidromeResult.Success(
+            envelope.value["genres"]?.jsonObject?.array("genre")
+                ?.objects()?.mapNotNull { obj ->
+                    val name = obj.str("value") ?: obj.str("name")
+                        ?: return@mapNotNull null
+                    Genre(
+                        name = name,
+                        songCount = obj.int("songCount"),
+                        albumCount = obj.int("albumCount"),
+                    )
+                } ?: emptyList(),
+        )
+    }
+
+internal fun parseShare(obj: JsonObject): Share? {
+    val id = obj.str("id") ?: return null
+    val url = obj.str("url") ?: return null
+    // `expires` is an ISO timestamp in the JSON response; the
+    // request side takes Unix milliseconds (Player 8.2). Keep the
+    // raw value only when it is already numeric.
+    val expiresRaw = obj["expires"]?.jsonPrimitive
+    return Share(
+        id = id,
+        url = url,
+        description = obj.str("description"),
+        username = obj.str("username"),
+        created = obj.str("created"),
+        expiresMs = expiresRaw?.longOrNull
+            ?: expiresRaw?.contentOrNull?.let { parseIsoToEpochMs(it) },
+        lastVisited = obj.str("lastVisited"),
+        visitCount = obj.int("visitCount"),
+        entryIds = obj.array("entry")?.objects()
+            ?.mapNotNull { it.str("id") } ?: emptyList(),
+    )
+}
+
+/**
+ * Parses an ISO-8601 timestamp (`2026-12-13T10:00:00Z` or with an
+ * offset) to Unix milliseconds without a date library. Returns
+ * null for anything unrecognized instead of guessing.
+ */
+internal fun parseIsoToEpochMs(value: String): Long? {
+    // yyyy-MM-ddTHH:mm:ss(.fff)?(Z|+HH:mm|-HH:mm)?
+    val match = Regex(
+        """^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?$""",
+    ).matchEntire(value.trim()) ?: return null
+    val groups = match.groupValues
+    val year = groups[1].toInt()
+    val month = groups[2].toInt()
+    val day = groups[3].toInt()
+    val hour = groups[4].toInt()
+    val minute = groups[5].toInt()
+    val second = groups[6].toInt()
+    val millis = groups[7].padEnd(3, '0').take(3).toIntOrNull() ?: 0
+    if (month !in 1..12 || day !in 1..31 || hour > 23 ||
+        minute > 59 || second > 60
+    ) {
+        return null
+    }
+    // Days since epoch (Howard Hinnant's civil-from-days inverse).
+    val y = if (month <= 2) year - 1 else year
+    val era = (if (y >= 0) y else y - 399) / 400
+    val yoe = y - era * 400
+    val mp = (month + 9) % 12
+    val doy = (153 * mp + 2) / 5 + day - 1
+    val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    val days = era * 146097L + doe - 719468L
+    var result = ((days * 24 + hour) * 60 + minute) * 60_000L +
+        second * 1000L + millis
+    val zone = groups[8]
+    if (zone.isNotEmpty() && zone != "Z") {
+        val sign = if (zone.startsWith("-")) -1 else 1
+        val digits = zone.drop(1).replace(":", "")
+        val offsetMs = (digits.take(2).toInt() * 60 +
+            digits.drop(2).take(2).toInt()) * 60_000L
+        result -= sign * offsetMs
+    }
+    return result
+}
+
+internal fun parseSharesResponse(body: String): NavidromeResult<List<Share>> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> NavidromeResult.Success(
+            envelope.value["shares"]?.jsonObject?.array("share")
+                ?.objects()?.mapNotNull(::parseShare) ?: emptyList(),
+        )
+    }
+
+internal fun parseUserRolesResponse(body: String): NavidromeResult<UserRoles> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> {
+            val user = envelope.value["user"]?.jsonObject
+            val username = user?.str("username")
+            if (user == null || username == null) {
+                NavidromeResult.Failure("서버 응답 형식이 올바르지 않습니다.")
+            } else {
+                NavidromeResult.Success(
+                    UserRoles(
+                        username = username,
+                        adminRole = user.bool("adminRole") ?: false,
+                        downloadRole = user.bool("downloadRole") ?: false,
+                        shareRole = user.bool("shareRole") ?: false,
+                        playlistRole = user.bool("playlistRole") ?: false,
+                    ),
+                )
+            }
+        }
+    }
+
+internal fun parseArtistInfoResponse(body: String): NavidromeResult<ArtistInfo> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> {
+            val info = envelope.value["artistInfo2"]?.jsonObject
+                ?: envelope.value["artistInfo"]?.jsonObject
+            NavidromeResult.Success(
+                ArtistInfo(
+                    biography = info?.str("biography")
+                        ?.takeIf { it.isNotBlank() },
+                    similarArtists = info?.array("similarArtist")
+                        ?.objects()?.mapNotNull(::parseArtist)
+                        ?: emptyList(),
+                ),
+            )
+        }
+    }
+
+/** Minimal JSON string escaping for the native-login body. */
+internal fun jsonEscape(value: String): String {
+    val out = StringBuilder()
+    for (c in value) {
+        when (c) {
+            '"' -> out.append("\\\"")
+            '\\' -> out.append("\\\\")
+            '\n' -> out.append("\\n")
+            '\r' -> out.append("\\r")
+            '\t' -> out.append("\\t")
+            else -> {
+                if (c.code < 0x20) {
+                    out.append("\\u")
+                    out.append(c.code.toString(16).padStart(4, '0'))
+                } else {
+                    out.append(c)
+                }
+            }
+        }
+    }
+    return out.toString()
+}
+
 class KtorNavidromeClient(
     private val httpClient: HttpClient,
 ) : NavidromeClient {
@@ -538,7 +736,26 @@ class KtorNavidromeClient(
                     }
                 },
             )
-            NavidromeResult.Success(response.bodyAsText())
+            val body = response.bodyAsText()
+            val status = response.status.value
+            if (status in 200..299) {
+                NavidromeResult.Success(body)
+            } else {
+                // Keep the Subsonic error code when the body has
+                // one; otherwise surface the HTTP status so the
+                // app can map it (spec 11.5: 401/403/404/429...).
+                val envelope = parseEnvelope(body)
+                if (envelope is NavidromeResult.Failure &&
+                    envelope.code != null
+                ) {
+                    envelope
+                } else {
+                    NavidromeResult.Failure(
+                        message = "서버가 요청을 거부했습니다. (HTTP $status)",
+                        code = status,
+                    )
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -624,6 +841,9 @@ class KtorNavidromeClient(
         artistCount: Int,
         albumCount: Int,
         songCount: Int,
+        artistOffset: Int,
+        albumOffset: Int,
+        songOffset: Int,
     ): NavidromeResult<SearchResults> = call(
         server, credentials, "search3",
         extra = mapOf(
@@ -631,6 +851,9 @@ class KtorNavidromeClient(
             "artistCount" to artistCount.toString(),
             "albumCount" to albumCount.toString(),
             "songCount" to songCount.toString(),
+            "artistOffset" to artistOffset.toString(),
+            "albumOffset" to albumOffset.toString(),
+            "songOffset" to songOffset.toString(),
         ),
         parse = ::parseSearchResponse,
     )
@@ -786,6 +1009,302 @@ class KtorNavidromeClient(
         ),
         parse = ::parseOkResponse,
     )
+
+
+    override suspend fun setAlbumStarred(
+        server: MusicServer,
+        credentials: Credentials,
+        albumId: String,
+        starred: Boolean,
+    ): NavidromeResult<Unit> = call(
+        server, credentials, if (starred) "star" else "unstar",
+        extra = mapOf("albumId" to albumId),
+        parse = ::parseOkResponse,
+    )
+
+    override suspend fun setArtistStarred(
+        server: MusicServer,
+        credentials: Credentials,
+        artistId: String,
+        starred: Boolean,
+    ): NavidromeResult<Unit> = call(
+        server, credentials, if (starred) "star" else "unstar",
+        extra = mapOf("artistId" to artistId),
+        parse = ::parseOkResponse,
+    )
+
+    override suspend fun setRating(
+        server: MusicServer,
+        credentials: Credentials,
+        id: String,
+        rating: Int,
+    ): NavidromeResult<Unit> = call(
+        server, credentials, "setRating",
+        extra = mapOf(
+            "id" to id,
+            "rating" to rating.coerceIn(0, 5).toString(),
+        ),
+        parse = ::parseOkResponse,
+    )
+
+    override suspend fun getGenres(
+        server: MusicServer,
+        credentials: Credentials,
+    ): NavidromeResult<List<Genre>> =
+        call(server, credentials, "getGenres", parse = ::parseGenresResponse)
+
+    override suspend fun getSongsByGenre(
+        server: MusicServer,
+        credentials: Credentials,
+        genre: String,
+        count: Int,
+        offset: Int,
+    ): NavidromeResult<List<Track>> = call(
+        server, credentials, "getSongsByGenre",
+        extra = mapOf(
+            "genre" to genre,
+            "count" to count.toString(),
+            "offset" to offset.toString(),
+        ),
+        parse = { body -> parseSongListResponse(body, "songsByGenre") },
+    )
+
+    override suspend fun getTopSongs(
+        server: MusicServer,
+        credentials: Credentials,
+        artistName: String,
+        count: Int,
+    ): NavidromeResult<List<Track>> = call(
+        server, credentials, "getTopSongs",
+        extra = mapOf(
+            "artist" to artistName,
+            "count" to count.toString(),
+        ),
+        parse = { body -> parseSongListResponse(body, "topSongs") },
+    )
+
+    override suspend fun getArtistInfo(
+        server: MusicServer,
+        credentials: Credentials,
+        artistId: String,
+    ): NavidromeResult<ArtistInfo> = call(
+        server, credentials, "getArtistInfo2",
+        extra = mapOf("id" to artistId),
+        parse = ::parseArtistInfoResponse,
+    )
+
+    override suspend fun getUserRoles(
+        server: MusicServer,
+        credentials: Credentials,
+    ): NavidromeResult<UserRoles> = call(
+        server, credentials, "getUser",
+        extra = mapOf("username" to credentials.username),
+        parse = ::parseUserRolesResponse,
+    )
+
+    override suspend fun getShares(
+        server: MusicServer,
+        credentials: Credentials,
+    ): NavidromeResult<List<Share>> =
+        call(server, credentials, "getShares", parse = ::parseSharesResponse)
+
+    override suspend fun createShare(
+        server: MusicServer,
+        credentials: Credentials,
+        ids: List<String>,
+        description: String?,
+        expiresMs: Long?,
+    ): NavidromeResult<List<Share>> {
+        val extra = ids.map { "id" to it }.toMutableList()
+        if (!description.isNullOrBlank()) {
+            extra += "description" to description
+        }
+        if (expiresMs != null) extra += "expires" to expiresMs.toString()
+        return call(
+            server, credentials, "createShare",
+            extra = extra,
+            parse = ::parseSharesResponse,
+        )
+    }
+
+    override suspend fun updateShare(
+        server: MusicServer,
+        credentials: Credentials,
+        shareId: String,
+        description: String?,
+        expiresMs: Long?,
+    ): NavidromeResult<Unit> {
+        val extra = mutableListOf("id" to shareId)
+        if (description != null) extra += "description" to description
+        if (expiresMs != null) extra += "expires" to expiresMs.toString()
+        return call(
+            server, credentials, "updateShare",
+            extra = extra,
+            parse = ::parseOkResponse,
+        )
+    }
+
+    override suspend fun deleteShare(
+        server: MusicServer,
+        credentials: Credentials,
+        shareId: String,
+    ): NavidromeResult<Unit> = call(
+        server, credentials, "deleteShare",
+        extra = mapOf("id" to shareId),
+        parse = ::parseOkResponse,
+    )
+
+    override suspend fun replacePlaylistTracks(
+        server: MusicServer,
+        credentials: Credentials,
+        playlistId: String,
+        songIds: List<String>,
+    ): NavidromeResult<PlaylistDetail> = call(
+        server, credentials, "createPlaylist",
+        extra = listOf("playlistId" to playlistId) +
+            songIds.map { "songId" to it },
+        parse = ::parsePlaylistDetailResponse,
+    )
+
+    /**
+     * Native-API token via `POST /auth/login` (spec UI-09). The
+     * password goes only to the music server itself over the
+     * account's own connection; the token is used once and never
+     * stored or logged.
+     */
+    private suspend fun nativeToken(
+        server: MusicServer,
+        credentials: Credentials,
+    ): NavidromeResult<String> {
+        val url = server.baseUrl.trimEnd('/') + "/auth/login"
+        val body = "{\"username\":\"" + jsonEscape(credentials.username) +
+            "\",\"password\":\"" + jsonEscape(credentials.password) + "\"}"
+        return try {
+            val response = httpClient.post(url) {
+                setBody(TextContent(body, ContentType.Application.Json))
+            }
+            val text = response.bodyAsText()
+            if (response.status.value !in 200..299) {
+                NavidromeResult.Failure(
+                    "서버 인증에 실패했습니다. 표지 변경 권한을 확인해 주세요.",
+                    code = response.status.value,
+                )
+            } else {
+                val token = try {
+                    Json.parseToJsonElement(text).jsonObject
+                        .str("token")
+                } catch (e: Exception) {
+                    null
+                }
+                if (token.isNullOrBlank()) {
+                    NavidromeResult.Failure(
+                        "서버 인증 응답을 해석할 수 없습니다.",
+                    )
+                } else {
+                    NavidromeResult.Success(token)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            NavidromeResult.Failure(
+                "서버에 연결할 수 없습니다. 주소와 네트워크를 확인해 주세요.",
+            )
+        }
+    }
+
+    override suspend fun uploadPlaylistImage(
+        server: MusicServer,
+        credentials: Credentials,
+        playlistId: String,
+        imageBytes: ByteArray,
+        fileName: String,
+        contentType: String,
+    ): NavidromeResult<Unit> {
+        val token = when (val auth = nativeToken(server, credentials)) {
+            is NavidromeResult.Failure -> return auth
+            is NavidromeResult.Success -> auth.value
+        }
+        val url = server.baseUrl.trimEnd('/') +
+            "/api/playlist/" + urlEncode(playlistId) + "/image"
+        return try {
+            val response = httpClient.post(url) {
+                header("X-ND-Authorization", "Bearer " + token)
+                setBody(
+                    MultiPartFormDataContent(
+                        formData {
+                            append(
+                                "image",
+                                imageBytes,
+                                Headers.build {
+                                    append(
+                                        HttpHeaders.ContentDisposition,
+                                        "form-data; name=\"image\"; " +
+                                            "filename=\"" +
+                                            fileName.replace("\"", "") +
+                                            "\"",
+                                    )
+                                    append(
+                                        HttpHeaders.ContentType,
+                                        contentType,
+                                    )
+                                },
+                            )
+                        },
+                    ),
+                )
+            }
+            response.bodyAsText()
+            if (response.status.value in 200..299) {
+                NavidromeResult.Success(Unit)
+            } else {
+                NavidromeResult.Failure(
+                    "표지를 업로드하지 못했습니다. 서버의 표지 업로드 " +
+                        "허용 여부와 권한을 확인해 주세요.",
+                    code = response.status.value,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            NavidromeResult.Failure(
+                "서버에 연결할 수 없습니다. 주소와 네트워크를 확인해 주세요.",
+            )
+        }
+    }
+
+    override suspend fun deletePlaylistImage(
+        server: MusicServer,
+        credentials: Credentials,
+        playlistId: String,
+    ): NavidromeResult<Unit> {
+        val token = when (val auth = nativeToken(server, credentials)) {
+            is NavidromeResult.Failure -> return auth
+            is NavidromeResult.Success -> auth.value
+        }
+        val url = server.baseUrl.trimEnd('/') +
+            "/api/playlist/" + urlEncode(playlistId) + "/image"
+        return try {
+            val response = httpClient.delete(url) {
+                header("X-ND-Authorization", "Bearer " + token)
+            }
+            response.bodyAsText()
+            if (response.status.value in 200..299) {
+                NavidromeResult.Success(Unit)
+            } else {
+                NavidromeResult.Failure(
+                    "표지를 삭제하지 못했습니다. 권한을 확인해 주세요.",
+                    code = response.status.value,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            NavidromeResult.Failure(
+                "서버에 연결할 수 없습니다. 주소와 네트워크를 확인해 주세요.",
+            )
+        }
+    }
 
     override fun downloadUrl(
         server: MusicServer,

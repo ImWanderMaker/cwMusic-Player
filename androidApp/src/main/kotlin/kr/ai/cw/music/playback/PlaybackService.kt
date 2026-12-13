@@ -4,7 +4,11 @@ import kr.ai.cw.music.R
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Bundle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -14,7 +18,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -26,6 +33,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kr.ai.cw.music.data.AccountStore
 import kr.ai.cw.music.data.DownloadManager
+import kr.ai.cw.music.data.EQ_BUILT_IN_PRESETS
+import kr.ai.cw.music.data.NetworkPolicy
 import kr.ai.cw.music.data.SavedAccount
 import kr.ai.cw.music.data.SettingsStore
 import kr.ai.cw.music.shared.model.Album
@@ -110,6 +119,16 @@ class PlaybackService : MediaLibraryService() {
         }
     }
     private var lastSearchTracks: List<Track> = emptyList()
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var lastWidgetCoverKey: String? = null
+    private val widgetTick = object : Runnable {
+        override fun run() {
+            publishWidgetState()
+            if (mediaSession?.player?.isPlaying == true) {
+                mainHandler.postDelayed(this, 15_000L)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -122,6 +141,12 @@ class PlaybackService : MediaLibraryService() {
                 /* handleAudioFocus= */ true,
             )
             .setHandleAudioBecomingNoisy(true)
+            // Previous-track rule (spec section 6): restart when
+            // 3s+ in, previous track before that; 0 = always
+            // previous when that setting is on.
+            .setMaxSeekToPreviousPositionMs(
+                if (SettingsStore(this).previousAlways) 0L else 3_000L,
+            )
             // Streaming auto-cache (spec 9.4): settings are read
             // here, so cache changes apply from the next start.
             .setMediaSourceFactory(
@@ -137,10 +162,39 @@ class PlaybackService : MediaLibraryService() {
             ) {
                 applyAudioSettings()
                 publishWidgetState()
+                // Gapless off (spec 3.1): insert a short gap on
+                // automatic transitions only; manual skips and
+                // repeat-one stay immediate.
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                    !SettingsStore(this@PlaybackService).gaplessEnabled &&
+                    player.playWhenReady
+                ) {
+                    player.pause()
+                    mainHandler.postDelayed({
+                        if (!SettingsStore(this@PlaybackService)
+                                .gaplessEnabled
+                        ) {
+                            player.play()
+                        }
+                    }, GAPLESS_OFF_GAP_MS)
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 publishWidgetState()
+                updateCustomLayout()
+                mainHandler.removeCallbacks(widgetTick)
+                if (isPlaying) {
+                    mainHandler.postDelayed(widgetTick, 15_000L)
+                }
+            }
+
+            override fun onShuffleModeEnabledChanged(enabled: Boolean) {
+                updateCustomLayout()
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                updateCustomLayout()
             }
         })
         mediaSession = MediaLibrarySession.Builder(
@@ -149,7 +203,9 @@ class PlaybackService : MediaLibraryService() {
             LibraryCallback(),
         ).build()
         applyAudioSettings()
+        updateCustomLayout()
         publishWidgetState()
+        registerAudioDeviceCallback()
     }
 
     override fun onGetSession(
@@ -174,6 +230,20 @@ class PlaybackService : MediaLibraryService() {
                     intent.getBooleanExtra(EXTRA_SLEEP_AT_TRACK_END, false)
                 schedulePlaybackTick()
             }
+            ACTION_EXIT -> {
+                // Settings "app exit" (spec UI-19): stop local
+                // playback, clear the widget/notification by
+                // ending the service. Remote playback (Connect)
+                // is never sent a stop command from here.
+                mediaSession?.player?.stop()
+                PlayerWidgetState.publish(
+                    context = this,
+                    title = null,
+                    artist = null,
+                    isPlaying = false,
+                )
+                stopSelf()
+            }
             ACTION_AB_REPEAT -> {
                 abStartMs = intent.getLongExtra(EXTRA_AB_START_MS, -1L)
                 abEndMs = intent.getLongExtra(EXTRA_AB_END_MS, -1L)
@@ -184,16 +254,180 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Spec section 6: home/back keeps local playback, but
-        // removing the app from recents (or exiting) stops it.
-        mediaSession?.player?.pause()
-        publishWidgetState()
+        // Spec UI-19: home/back keeps local playback, but
+        // removing the app from recents stops local playback and
+        // ends the session/notification. Registration (Connect)
+        // is kept; only the live connection ends.
+        mediaSession?.player?.stop()
+        PlayerWidgetState.publish(
+            context = this,
+            title = null,
+            artist = null,
+            isPlaying = false,
+        )
         stopSelf()
         super.onTaskRemoved(rootIntent)
     }
 
+    /**
+     * Output-route loss (spec section 6): if a Bluetooth/wired/USB
+     * output disappears while playing, pause immediately and never
+     * resume on the speaker. Connecting a device never starts
+     * playback by itself; a media-button play command from the
+     * car/headset resumes from the saved position through the
+     * normal session. Unrelated device changes are ignored.
+     * ExoPlayer's handleAudioBecomingNoisy covers the same event;
+     * this is the explicit belt-and-braces for routes that do not
+     * raise ACTION_AUDIO_BECOMING_NOISY.
+     */
+    private fun registerAudioDeviceCallback() {
+        val audioManager = getSystemService(AUDIO_SERVICE)
+            as? AudioManager ?: return
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesRemoved(
+                removedDevices: Array<out AudioDeviceInfo>,
+            ) {
+                val player = mediaSession?.player ?: return
+                if (!player.isPlaying) return
+                val outputLost = removedDevices.any { device ->
+                    device.isSink && device.type in OUTPUT_DEVICE_TYPES
+                }
+                if (outputLost) {
+                    player.pause()
+                    publishWidgetState()
+                }
+                // Output changed: re-resolve the device EQ
+                // preset for the new route (spec 3.1).
+                applyAudioSettings()
+            }
+
+            override fun onAudioDevicesAdded(
+                addedDevices: Array<out AudioDeviceInfo>,
+            ) {
+                // No autoplay on Bluetooth connection (spec 6):
+                // refresh track info and apply that output's EQ
+                // preset; playback itself is never started here.
+                publishWidgetState()
+                applyAudioSettings()
+            }
+        }
+        audioDeviceCallback = callback
+        try {
+            audioManager.registerAudioDeviceCallback(callback, mainHandler)
+        } catch (e: Exception) {
+            audioDeviceCallback = null
+        }
+    }
+
+    /**
+     * Notification / lock-screen custom buttons (spec UI-13):
+     * favorite, shuffle and repeat next to the system transport
+     * controls. Only local playback is ever published here.
+     */
+    private fun updateCustomLayout() {
+        val session = mediaSession ?: return
+        val player = session.player
+        val track = player.currentMediaItem?.let {
+            mediaItemToTrack(it)
+        }
+        val buttons = listOf(
+            CommandButton.Builder(
+                if (track?.starred == true) {
+                    CommandButton.ICON_HEART_FILLED
+                } else {
+                    CommandButton.ICON_HEART_UNFILLED
+                },
+            )
+                .setSessionCommand(
+                    SessionCommand(CMD_FAVORITE, Bundle.EMPTY),
+                )
+                .setDisplayName(getString(R.string.player_favorite))
+                .build(),
+            CommandButton.Builder(
+                if (player.shuffleModeEnabled) {
+                    CommandButton.ICON_SHUFFLE_ON
+                } else {
+                    CommandButton.ICON_SHUFFLE_OFF
+                },
+            )
+                .setSessionCommand(
+                    SessionCommand(CMD_SHUFFLE, Bundle.EMPTY),
+                )
+                .setDisplayName(getString(R.string.player_shuffle))
+                .build(),
+            CommandButton.Builder(
+                when (player.repeatMode) {
+                    Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE
+                    Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL
+                    else -> CommandButton.ICON_REPEAT_OFF
+                },
+            )
+                .setSessionCommand(
+                    SessionCommand(CMD_REPEAT, Bundle.EMPTY),
+                )
+                .setDisplayName(getString(R.string.player_repeat))
+                .build(),
+        )
+        try {
+            session.setCustomLayout(buttons)
+        } catch (e: Exception) {
+            // System surface may not accept a custom layout;
+            // transport controls keep working regardless.
+        }
+    }
+
+    private fun toggleFavoriteFromSession() {
+        val player = mediaSession?.player ?: return
+        val item = player.currentMediaItem ?: return
+        if (offline()) return
+        val account = account() ?: return
+        val track = mediaItemToTrack(item)
+        val target = !track.starred
+        scope.launch {
+            val result = client.setTrackStarred(
+                account.server, account.credentials, track.id, target,
+            )
+            if (result is NavidromeResult.Success) {
+                mainHandler.post {
+                    val current = mediaSession?.player
+                        ?: return@post
+                    val index = current.currentMediaItemIndex
+                    val currentItem = current.currentMediaItem
+                        ?: return@post
+                    if (mediaItemToTrack(currentItem).id != track.id) {
+                        return@post
+                    }
+                    val position = current.currentPosition
+                    val wasPlaying = current.isPlaying
+                    val updated = trackToMediaItem(
+                        track.copy(starred = target),
+                        currentItem.localConfiguration?.uri.toString(),
+                        currentItem.mediaMetadata.artworkUri
+                            ?.toString(),
+                    )
+                    current.replaceMediaItem(index, updated)
+                    current.prepare()
+                    current.seekTo(index, position)
+                    if (wasPlaying) current.play() else current.pause()
+                    updateCustomLayout()
+                    publishWidgetState()
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
         mainHandler.removeCallbacks(playbackTick)
+        mainHandler.removeCallbacks(widgetTick)
+        audioDeviceCallback?.let { callback ->
+            try {
+                (getSystemService(AUDIO_SERVICE) as? AudioManager)
+                    ?.unregisterAudioDeviceCallback(callback)
+            } catch (e: Exception) {
+                // Already unregistered.
+            }
+        }
+        audioDeviceCallback = null
         effects?.release()
         effects = null
         mediaSession?.run {
@@ -210,29 +444,187 @@ class PlaybackService : MediaLibraryService() {
         super.onDestroy()
     }
 
-    /** Re-reads persisted EQ/ReplayGain and applies to current track. */
+    /**
+     * Re-reads persisted EQ/ReplayGain and applies to the
+     * current track, resolving the output-device EQ preset
+     * (spec 3.1) and composing the user volume.
+     */
     private fun applyAudioSettings() {
         val player = mediaSession?.player ?: return
+        (player as? ExoPlayer)?.setMaxSeekToPreviousPositionMs(
+            if (SettingsStore(this).previousAlways) 0L else 3_000L,
+        )
         val tracks = (0 until player.mediaItemCount).map {
             mediaItemToTrack(player.getMediaItemAt(it))
         }
         val current = tracks.getOrNull(player.currentMediaItemIndex)
+        val settings = SettingsStore(this)
         effects?.apply(
-            settings = SettingsStore(this).audioSettings,
+            settings = resolveDeviceEq(settings),
             track = current,
             albumSequential = AudioEffects.isAlbumSequential(tracks),
+            userVolume = settings.userVolume,
+        )
+    }
+
+    /** Current output key: bluetooth > wired > usb > speaker. */
+    private fun currentOutputKey(): String {
+        val audioManager = getSystemService(AUDIO_SERVICE)
+            as? AudioManager ?: return "speaker"
+        val types = try {
+            audioManager.getDevices(
+                AudioManager.GET_DEVICES_OUTPUTS,
+            ).map { it.type }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+        return when {
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP in types ||
+                AudioDeviceInfo.TYPE_BLE_HEADSET in types ||
+                AudioDeviceInfo.TYPE_BLE_SPEAKER in types ->
+                "bluetooth"
+            AudioDeviceInfo.TYPE_WIRED_HEADSET in types ||
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES in types ->
+                "wired"
+            AudioDeviceInfo.TYPE_USB_HEADSET in types ||
+                AudioDeviceInfo.TYPE_USB_DEVICE in types -> "usb"
+            else -> "speaker"
+        }
+    }
+
+    private fun resolveDeviceEq(
+        settings: SettingsStore,
+    ): kr.ai.cw.music.data.AudioSettings {
+        val base = settings.audioSettings
+        val presetName = settings.eqDevicePresets()[currentOutputKey()]
+            ?: return base
+        val builtIn = EQ_BUILT_IN_PRESETS
+            .firstOrNull { it.first == presetName }
+        if (builtIn != null) {
+            return base.copy(
+                eq = base.eq.copy(
+                    enabled = true,
+                    bandGainsDb = builtIn.second,
+                    presetName = builtIn.first,
+                ),
+            )
+        }
+        val user = settings.userEqPresets()
+            .firstOrNull { it.name == presetName } ?: return base
+        return base.copy(
+            eq = base.eq.copy(
+                enabled = true,
+                bandGainsDb = user.bandGainsDb,
+                preampDb = user.preampDb,
+                presetName = user.name,
+            ),
         )
     }
 
     private fun publishWidgetState() {
         val player = mediaSession?.player
-        val metadata = player?.currentMediaItem?.mediaMetadata
+        val item = player?.currentMediaItem
+        val metadata = item?.mediaMetadata
+        val track = item?.let { mediaItemToTrack(it) }
+        val uri = item?.localConfiguration?.uri
+        val isLocal = uri?.scheme == "file" || uri?.scheme == "content"
+        val quality = track?.let {
+            listOfNotNull(
+                it.suffix?.uppercase(),
+                it.bitRateKbps?.let { kbps -> "$kbps kbps" },
+            ).joinToString(" · ").ifEmpty { null }
+        }
         PlayerWidgetState.publish(
             context = this,
             title = metadata?.title?.toString(),
             artist = metadata?.artist?.toString(),
             isPlaying = player?.isPlaying == true,
+            album = metadata?.albumTitle?.toString(),
+            starred = track?.starred == true,
+            positionMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L,
+            durationMs = player?.duration?.takeIf { it > 0L } ?: 0L,
+            qualityLabel = quality,
+            isLocal = isLocal,
         )
+        refreshWidgetCover(item, track)
+    }
+
+    /**
+     * Widget cover (spec UI-12): the artwork bitmap is cached to
+     * a private file for RemoteViews. The token-bearing artwork
+     * URL itself is never persisted. Local downloads use the
+     * file's embedded picture; no cover clears the cached file so
+     * the previous track's art never lingers.
+     */
+    private fun refreshWidgetCover(
+        item: MediaItem?,
+        track: Track?,
+    ) {
+        val key = track?.id
+        if (key == lastWidgetCoverKey) return
+        lastWidgetCoverKey = key
+        val artworkUri = item?.mediaMetadata?.artworkUri
+        val localUri = item?.localConfiguration?.uri
+            ?.takeIf { it.scheme == "file" || it.scheme == "content" }
+        scope.launch {
+            val bitmap = try {
+                when {
+                    localUri != null -> {
+                        val retriever =
+                            android.media.MediaMetadataRetriever()
+                        try {
+                            retriever.setDataSource(
+                                this@PlaybackService, localUri,
+                            )
+                            retriever.embeddedPicture?.let { bytes ->
+                                android.graphics.BitmapFactory
+                                    .decodeByteArray(bytes, 0, bytes.size)
+                            }
+                        } finally {
+                            retriever.release()
+                        }
+                    }
+                    artworkUri != null -> {
+                        val connection = java.net.URL(
+                            artworkUri.toString(),
+                        ).openConnection()
+                            as java.net.HttpURLConnection
+                        connection.connectTimeout = 10_000
+                        connection.readTimeout = 10_000
+                        try {
+                            connection.inputStream.use { input ->
+                                android.graphics.BitmapFactory
+                                    .decodeStream(input)
+                            }
+                        } finally {
+                            connection.disconnect()
+                        }
+                    }
+                    else -> null
+                }
+            } catch (e: Exception) {
+                null
+            }
+            if (lastWidgetCoverKey != key) return@launch
+            try {
+                val file = PlayerWidgetState.coverFile(this@PlaybackService)
+                if (bitmap != null) {
+                    val scaled = android.graphics.Bitmap
+                        .createScaledBitmap(bitmap, 256, 256, true)
+                    file.outputStream().use { out ->
+                        scaled.compress(
+                            android.graphics.Bitmap.CompressFormat.PNG,
+                            100, out,
+                        )
+                    }
+                } else if (file.exists()) {
+                    file.delete()
+                }
+            } catch (e: Exception) {
+                // Widget falls back to its placeholder.
+            }
+            PlayerWidgetState.refresh(this@PlaybackService)
+        }
     }
 
     // -- Android Auto library tree (spec section 6) ----------------
@@ -286,12 +678,17 @@ class PlaybackService : MediaLibraryService() {
         val downloads = DownloadManager(this)
         val local = downloads.localUri(account.server, track.id)
         if (offline() && local == null) return null
-        val quality = SettingsStore(this).streamQualityKbps
+        // Wi-Fi/mobile quality + roaming block (spec 3.1): a
+        // blocked stream is not offered; downloads always play.
+        val quality = NetworkPolicy.effectiveQualityKbps(
+            this, SettingsStore(this),
+        )
+        if (local == null && quality == null) return null
         val uri = local ?: client.streamUrl(
             account.server,
             account.credentials,
             track.id,
-            maxBitRateKbps = quality.takeIf { it > 0 },
+            maxBitRateKbps = quality?.takeIf { it > 0 },
         )
         val cover = if (offline()) {
             null
@@ -558,6 +955,54 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
 
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            val result = super.onConnect(session, controller)
+            val sessionCommands = result.availableSessionCommands
+                .buildUpon()
+                .add(SessionCommand(CMD_FAVORITE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SHUFFLE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_REPEAT, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult
+                .AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(sessionCommands)
+                .setAvailablePlayerCommands(
+                    result.availablePlayerCommands,
+                )
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            val player = session.player
+            when (customCommand.customAction) {
+                CMD_FAVORITE -> toggleFavoriteFromSession()
+                CMD_SHUFFLE -> {
+                    player.shuffleModeEnabled =
+                        !player.shuffleModeEnabled
+                    updateCustomLayout()
+                }
+                CMD_REPEAT -> {
+                    player.repeatMode = when (player.repeatMode) {
+                        Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                        Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                        else -> Player.REPEAT_MODE_OFF
+                    }
+                    updateCustomLayout()
+                }
+            }
+            return Futures.immediateFuture(
+                SessionResult(SessionResult.RESULT_SUCCESS),
+            )
+        }
+
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
@@ -706,12 +1151,33 @@ class PlaybackService : MediaLibraryService() {
     }
 
     companion object {
+        /** Gap inserted between tracks when gapless is off (3.1). */
+        private const val GAPLESS_OFF_GAP_MS = 1_200L
         const val ACTION_APPLY_AUDIO =
             "kr.ai.cw.music.playback.APPLY_AUDIO_SETTINGS"
         const val ACTION_SLEEP_TIMER =
             "kr.ai.cw.music.playback.SLEEP_TIMER"
         const val ACTION_AB_REPEAT =
             "kr.ai.cw.music.playback.AB_REPEAT"
+        const val ACTION_EXIT =
+            "kr.ai.cw.music.playback.EXIT"
+        const val CMD_FAVORITE =
+            "kr.ai.cw.music.session.FAVORITE"
+        private const val CMD_SHUFFLE =
+            "kr.ai.cw.music.session.SHUFFLE"
+        private const val CMD_REPEAT =
+            "kr.ai.cw.music.session.REPEAT"
+        private val OUTPUT_DEVICE_TYPES = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_HEARING_AID,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        )
         const val EXTRA_SLEEP_MINUTES = "sleep_minutes"
         const val EXTRA_SLEEP_AT_TRACK_END = "sleep_at_track_end"
         const val EXTRA_AB_START_MS = "ab_start_ms"

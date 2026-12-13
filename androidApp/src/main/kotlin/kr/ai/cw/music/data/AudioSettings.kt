@@ -9,8 +9,8 @@ import kr.ai.cw.music.shared.model.ReplayGainMode
  * clamped to +/-12 dB, plus a preamp in dB. It is applied through
  * the platform audio-session Equalizer (see AudioEffects), mapping
  * these 10 bands onto however many bands the device exposes.
- * Output-device-specific automatic preset application (spec 3.1)
- * is TODO: one setting applies to every output for now.
+ * Output-device-specific presets (spec 3.1) are assigned in
+ * SettingsStore.eqDevicePresets and resolved by the service.
  */
 data class EqSettings(
     val enabled: Boolean = false,

@@ -63,6 +63,11 @@ class PlaybackStateStore(context: Context) {
         prefs.edit().putString(KEY_STATES, all.toString()).commit()
     }
 
+    /** Full reset (spec 9.12). */
+    fun clearAll() {
+        prefs.edit().clear().commit()
+    }
+
     private fun loadAll(): JSONObject {
         val raw = prefs.getString(KEY_STATES, null) ?: return JSONObject()
         return try {

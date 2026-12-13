@@ -73,7 +73,23 @@ object Backup {
             JSONObject()
                 .put("themeMode", settings.themeMode.name)
                 .put("accentPreset", settings.accentPreset.name)
-                .put("streamQualityKbps", settings.streamQualityKbps)
+                .put("customAccentArgb", settings.customAccentArgb)
+                .put("streamQualityKbps", settings.wifiQualityKbps)
+                .put("wifiQualityKbps", settings.wifiQualityKbps)
+                .put("mobileQualityKbps", settings.mobileQualityKbps)
+                .put("roamingPolicy", settings.roamingPolicy.name)
+                .put(
+                    "downloadNetworkPolicy",
+                    settings.downloadNetworkPolicy.name,
+                )
+                .put("concurrentDownloads", settings.concurrentDownloads)
+                .put("keepScreenOn", settings.keepScreenOn)
+                .put("orientationLock", settings.orientationLock.name)
+                .put("lyricsFontScale", settings.lyricsFontScale.toDouble())
+                .put("lyricsSyncOffsetMs", settings.lyricsSyncOffsetMs)
+                .put("startScreen", settings.startScreen.name)
+                .put("doubleTapFavorite", settings.doubleTapFavorite)
+                .put("previousAlways", settings.previousAlways)
                 .put("offlineMode", settings.offlineMode)
                 .put("downloadLocation", settings.downloadLocation.name)
                 .put("cacheEnabled", settings.cacheEnabled)
@@ -115,6 +131,7 @@ object Backup {
                     .put("downloadedAtMs", entry.downloadedAtMs)
                     .put("mediaStoreUri", entry.mediaStoreUri ?: JSONObject.NULL)
                     .put("relativePath", entry.relativePath ?: JSONObject.NULL)
+                    .put("serverName", entry.serverName)
                     .put("id", track.id)
                     .put("title", track.title)
                     .put("artist", track.artist ?: JSONObject.NULL)
@@ -204,6 +221,7 @@ object Backup {
                 downloadedAtMs = obj.optLong("downloadedAtMs"),
                 mediaStoreUri = optString("mediaStoreUri"),
                 relativePath = optString("relativePath"),
+                serverName = obj.optString("serverName"),
                 track = Track(
                     id = trackId,
                     title = obj.optString("title"),
@@ -254,8 +272,62 @@ object Backup {
         } catch (e: IllegalArgumentException) {
             // Keep current value.
         }
-        if (obj.has("streamQualityKbps")) {
-            settings.streamQualityKbps = obj.optInt("streamQualityKbps")
+        if (obj.has("customAccentArgb")) {
+            settings.customAccentArgb = obj.optLong("customAccentArgb", -1L)
+        }
+        if (obj.has("wifiQualityKbps")) {
+            settings.wifiQualityKbps = obj.optInt("wifiQualityKbps")
+        } else if (obj.has("streamQualityKbps")) {
+            settings.wifiQualityKbps = obj.optInt("streamQualityKbps")
+        }
+        if (obj.has("mobileQualityKbps")) {
+            settings.mobileQualityKbps = obj.optInt("mobileQualityKbps")
+        }
+        try {
+            settings.roamingPolicy =
+                RoamingPolicy.valueOf(obj.optString("roamingPolicy"))
+        } catch (e: IllegalArgumentException) {
+            // Keep current value.
+        }
+        try {
+            settings.downloadNetworkPolicy = DownloadNetworkPolicy
+                .valueOf(obj.optString("downloadNetworkPolicy"))
+        } catch (e: IllegalArgumentException) {
+            // Keep current value.
+        }
+        if (obj.has("concurrentDownloads")) {
+            settings.concurrentDownloads =
+                obj.optInt("concurrentDownloads", 3)
+        }
+        if (obj.has("keepScreenOn")) {
+            settings.keepScreenOn = obj.optBoolean("keepScreenOn")
+        }
+        try {
+            settings.orientationLock =
+                OrientationLock.valueOf(obj.optString("orientationLock"))
+        } catch (e: IllegalArgumentException) {
+            // Keep current value.
+        }
+        if (obj.has("lyricsFontScale")) {
+            settings.lyricsFontScale =
+                obj.optDouble("lyricsFontScale", 1.0).toFloat()
+        }
+        if (obj.has("lyricsSyncOffsetMs")) {
+            settings.lyricsSyncOffsetMs =
+                obj.optLong("lyricsSyncOffsetMs", 0L)
+        }
+        try {
+            settings.startScreen =
+                StartScreen.valueOf(obj.optString("startScreen"))
+        } catch (e: IllegalArgumentException) {
+            // Keep current value.
+        }
+        if (obj.has("doubleTapFavorite")) {
+            settings.doubleTapFavorite =
+                obj.optBoolean("doubleTapFavorite", true)
+        }
+        if (obj.has("previousAlways")) {
+            settings.previousAlways = obj.optBoolean("previousAlways")
         }
         if (obj.has("offlineMode")) {
             settings.offlineMode = obj.optBoolean("offlineMode")

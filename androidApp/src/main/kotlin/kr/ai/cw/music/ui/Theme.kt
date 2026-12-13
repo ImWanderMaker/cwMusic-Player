@@ -10,12 +10,15 @@ import kr.ai.cw.music.data.AccentPreset
 import kr.ai.cw.music.data.ThemeMode
 
 // Spec UI-01/UI-17: black/white themes (or follow system) with an
-// accent (point) color, orange by default. The accent applies to
+// accent (point) color, orange by default. A custom picked
+// color (customAccentArgb != -1) wins over the preset; whichever
+// was applied last is used (spec UI-17). The accent applies to
 // primary/highlight elements; semantic colors stay unchanged.
 @Composable
 fun CwMusicTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     accentPreset: AccentPreset = AccentPreset.ORANGE,
+    customAccentArgb: Long = -1L,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
@@ -23,7 +26,10 @@ fun CwMusicTheme(
         ThemeMode.WHITE -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val accent = Color(accentPreset.argb)
+    val accent = Color(
+        if (customAccentArgb != -1L) customAccentArgb
+        else accentPreset.argb,
+    )
     val colors = if (darkTheme) {
         darkColorScheme(
             primary = accent,

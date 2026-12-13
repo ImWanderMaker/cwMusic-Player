@@ -322,4 +322,83 @@ class NavidromePlaylistTest {
         val second = tracks[1] as kr.ai.cw.music.shared.model.Track
         assertEquals("Jazz", second.genre)
     }
+
+    @Test
+    fun parseGenresSharesAndUserRoles() {
+        val genresBody = """
+            {"subsonic-response":{"status":"ok","version":"1.16.1",
+             "genres":{"genre":[
+               {"value":"Rock","songCount":10,"albumCount":2},
+               {"value":"Jazz","songCount":3,"albumCount":1}]}}}
+        """.trimIndent()
+        val genres = assertIs<NavidromeResult.Success<*>>(
+            parseGenresResponse(genresBody),
+        ).value as List<*>
+        assertEquals(2, genres.size)
+        val rock = genres[0] as kr.ai.cw.music.shared.model.Genre
+        assertEquals("Rock", rock.name)
+        assertEquals(10, rock.songCount)
+
+        val sharesBody = """
+            {"subsonic-response":{"status":"ok","version":"1.16.1",
+             "shares":{"share":[
+               {"id":"sh1","url":"https://example.com/share/sh1",
+                "description":"mix","username":"u",
+                "expires":"2026-12-13T00:00:00Z","visitCount":4,
+                "entry":[{"id":"s1"},{"id":"s2"}]}]}}}
+        """.trimIndent()
+        val shares = assertIs<NavidromeResult.Success<*>>(
+            parseSharesResponse(sharesBody),
+        ).value as List<*>
+        val share = shares[0] as kr.ai.cw.music.shared.model.Share
+        assertEquals("sh1", share.id)
+        assertEquals(1797120000000L, share.expiresMs)
+        assertEquals(listOf("s1", "s2"), share.entryIds)
+        assertEquals(4, share.visitCount)
+
+        val userBody = """
+            {"subsonic-response":{"status":"ok","version":"1.16.1",
+             "user":{"username":"u","adminRole":false,
+              "downloadRole":true,"shareRole":true,
+              "playlistRole":true}}}
+        """.trimIndent()
+        val roles = assertIs<NavidromeResult.Success<*>>(
+            parseUserRolesResponse(userBody),
+        ).value as kr.ai.cw.music.shared.model.UserRoles
+        assertTrue(roles.downloadRole)
+        assertTrue(roles.shareRole)
+        assertFalse(roles.adminRole)
+    }
+
+    @Test
+    fun parseIsoAndJsonEscape() {
+        assertEquals(0L, parseIsoToEpochMs("1970-01-01T00:00:00Z"))
+        assertEquals(
+            1797120000000L,
+            parseIsoToEpochMs("2026-12-13T09:00:00+09:00"),
+        )
+        assertNull(parseIsoToEpochMs("not a date"))
+        assertEquals("a\\\"b\\\\c", jsonEscape("a\"b\\c"))
+    }
+
+    @Test
+    fun parseTrackDetailFields() {
+        val body = """
+            {"subsonic-response":{"status":"ok","version":"1.16.1",
+             "song":{"id":"s1","title":"One","suffix":"flac",
+              "contentType":"audio/flac","size":12345678,
+              "bitRate":1411,"samplingRate":44100,"bitDepth":16,
+              "channelCount":2,"userRating":4,
+              "starred":"2026-01-01T00:00:00Z"}}}
+        """.trimIndent()
+        val track = assertIs<NavidromeResult.Success<*>>(
+            parseSongResponse(body),
+        ).value as kr.ai.cw.music.shared.model.Track
+        assertEquals("flac", track.suffix)
+        assertEquals(12345678L, track.sizeBytes)
+        assertEquals(44100, track.samplingRateHz)
+        assertEquals(16, track.bitDepth)
+        assertEquals(4, track.rating)
+        assertTrue(track.starred)
+    }
 }

@@ -54,6 +54,9 @@ data class Artist(
     val name: String,
     val albumCount: Int? = null,
     val coverArtId: String? = null,
+    /** Favorite / user rating (spec section 7); null = unrated. */
+    val starred: Boolean = false,
+    val rating: Int? = null,
 )
 
 data class Album(
@@ -65,6 +68,13 @@ data class Album(
     val songCount: Int? = null,
     val durationSeconds: Long? = null,
     val coverArtId: String? = null,
+    val albumArtist: String? = null,
+    val genre: String? = null,
+    val playCount: Int? = null,
+    /** ISO timestamp the album was added, when the server sends it. */
+    val created: String? = null,
+    val starred: Boolean = false,
+    val rating: Int? = null,
 )
 
 data class Track(
@@ -94,6 +104,18 @@ data class Track(
     val replayGainAlbumDb: Double? = null,
     val replayGainTrackPeak: Double? = null,
     val replayGainAlbumPeak: Double? = null,
+    /** File facts for the track-details screen (spec UI-11 / 3.1).
+     *  Every field is a server-reported value; absent stays null and
+     *  is never shown as 0 (Player spec 8.2). */
+    val sizeBytes: Long? = null,
+    val contentType: String? = null,
+    val samplingRateHz: Int? = null,
+    val bitDepth: Int? = null,
+    val channelCount: Int? = null,
+    val bpm: Int? = null,
+    val composer: String? = null,
+    val created: String? = null,
+    val played: String? = null,
 )
 
 /** ReplayGain mode (spec section 3.1): automatic is the default. */
@@ -199,6 +221,8 @@ data class Playlist(
     val coverArtId: String? = null,
     val created: String? = null,
     val changed: String? = null,
+    /** True for smart/read-only playlists the server will not edit. */
+    val readOnly: Boolean = false,
 )
 
 /** Playlist with its entries in server order (`getPlaylist`). */
@@ -222,4 +246,44 @@ data class Lyrics(
     val lines: List<LyricLine>,
     val synced: Boolean,
     val language: String? = null,
+)
+
+/** One genre (`getGenres`, spec section 7 / UI-04, UI-10). */
+data class Genre(
+    val name: String,
+    val songCount: Int? = null,
+    val albumCount: Int? = null,
+)
+
+/**
+ * One Navidrome share link (`getShares` / `createShare`, spec
+ * UI-11, Player 8.2). [expiresMs] is Unix epoch milliseconds;
+ * null means the link does not expire. [entryIds] are the shared
+ * song/album ids the server reports for this link.
+ */
+data class Share(
+    val id: String,
+    val url: String,
+    val description: String? = null,
+    val username: String? = null,
+    val created: String? = null,
+    val expiresMs: Long? = null,
+    val lastVisited: String? = null,
+    val visitCount: Int? = null,
+    val entryIds: List<String> = emptyList(),
+)
+
+/** Roles from `getUser` (Player 8.2): gates share/download UI. */
+data class UserRoles(
+    val username: String,
+    val adminRole: Boolean = false,
+    val downloadRole: Boolean = false,
+    val shareRole: Boolean = false,
+    val playlistRole: Boolean = false,
+)
+
+/** Artist biography / similar artists (`getArtistInfo2`, UI-08). */
+data class ArtistInfo(
+    val biography: String? = null,
+    val similarArtists: List<Artist> = emptyList(),
 )

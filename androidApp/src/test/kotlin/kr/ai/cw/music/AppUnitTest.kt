@@ -2,6 +2,7 @@ package kr.ai.cw.music
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import kr.ai.cw.music.data.toAppError
 
 class AppUnitTest {
     @Test
@@ -120,6 +121,198 @@ class Phase10UnitTest {
         org.junit.Assert.assertEquals(
             listOf("cover-x", "cover-y", "cover-z", "cover-w"),
             kr.ai.cw.music.ui.collageCoverArtIds(tracks),
+        )
+    }
+}
+
+
+class LibrarySearchUnitTest {
+    @org.junit.Test
+    fun hangulInitialMatching() {
+        org.junit.Assert.assertTrue(
+            kr.ai.cw.music.data.matchesSearchQuery("ㅅㄹ", "사랑해"),
+        )
+        org.junit.Assert.assertTrue(
+            kr.ai.cw.music.data.matchesSearchQuery("사랑ㅎ", "사랑해"),
+        )
+        org.junit.Assert.assertFalse(
+            kr.ai.cw.music.data.matchesSearchQuery("ㅅㄹ", "행복해"),
+        )
+        // Spacing / case / punctuation are ignored.
+        org.junit.Assert.assertTrue(
+            kr.ai.cw.music.data.matchesSearchQuery(
+                "hello world", "Hello,World!",
+            ),
+        )
+        org.junit.Assert.assertTrue(
+            kr.ai.cw.music.data.queryNeedsLocalFilter("ㅅㄹ"),
+        )
+        org.junit.Assert.assertEquals(
+            "ㅅ", kr.ai.cw.music.data.jumpLabelFor("사랑"),
+        )
+        org.junit.Assert.assertEquals(
+            "A", kr.ai.cw.music.data.jumpLabelFor("apple"),
+        )
+        org.junit.Assert.assertEquals(
+            "#", kr.ai.cw.music.data.jumpLabelFor("123"),
+        )
+    }
+
+    @org.junit.Test
+    fun trackSortingByRatingAndTitle() {
+        fun track(id: String, title: String, rating: Int?) =
+            kr.ai.cw.music.shared.model.Track(
+                id = id, title = title, rating = rating,
+            )
+        val tracks = listOf(
+            track("1", "banana", 3),
+            track("2", "Apple", 5),
+            track("3", "사랑", null),
+        )
+        val byRating = kr.ai.cw.music.ui.sortTracks(
+            tracks,
+            kr.ai.cw.music.data.LibraryPrefs.ViewPref(
+                kr.ai.cw.music.ui.SortKeys.RATING,
+            ),
+        )
+        org.junit.Assert.assertEquals(
+            listOf("2", "1", "3"), byRating.map { it.id },
+        )
+        val byTitle = kr.ai.cw.music.ui.sortTracks(
+            tracks,
+            kr.ai.cw.music.data.LibraryPrefs.ViewPref(
+                kr.ai.cw.music.ui.SortKeys.TITLE,
+            ),
+        )
+        // Hangul group sorts before Latin.
+        org.junit.Assert.assertEquals("3", byTitle.first().id)
+    }
+}
+
+class EmbeddedLyricsUnitTest {
+    private fun u32be(value: Int): ByteArray = byteArrayOf(
+        (value shr 24).toByte(), (value shr 16).toByte(),
+        (value shr 8).toByte(), value.toByte(),
+    )
+
+    private fun u32le(value: Int): ByteArray = byteArrayOf(
+        value.toByte(), (value shr 8).toByte(),
+        (value shr 16).toByte(), (value shr 24).toByte(),
+    )
+
+    @org.junit.Test
+    fun id3UsltPlainLyrics() {
+        // USLT frame: encoding UTF-8, language, empty descriptor.
+        val body = byteArrayOf(3) + "kor".toByteArray() +
+            byteArrayOf(0) + "첫 줄\n둘째 줄".toByteArray(Charsets.UTF_8)
+        val frame = "USLT".toByteArray() + u32be(body.size) +
+            byteArrayOf(0, 0) + body
+        val tagSize = frame.size
+        val header = "ID3".toByteArray() + byteArrayOf(3, 0, 0) +
+            byteArrayOf(
+                ((tagSize shr 21) and 0x7F).toByte(),
+                ((tagSize shr 14) and 0x7F).toByte(),
+                ((tagSize shr 7) and 0x7F).toByte(),
+                (tagSize and 0x7F).toByte(),
+            )
+        val lyrics = kr.ai.cw.music.data.EmbeddedLyrics
+            .parse(header + frame)
+        org.junit.Assert.assertNotNull(lyrics)
+        org.junit.Assert.assertEquals(false, lyrics!!.synced)
+        org.junit.Assert.assertEquals("첫 줄", lyrics.lines[0].text)
+    }
+
+    @org.junit.Test
+    fun flacVorbisLyricsLrc() {
+        val entry = "LYRICS=[00:01.00]동기 줄"
+            .toByteArray(Charsets.UTF_8)
+        val comment = u32le(0) + u32le(1) + u32le(entry.size) + entry
+        val blockHeader = byteArrayOf(
+            (0x80 or 4).toByte(),
+            ((comment.size shr 16) and 0xFF).toByte(),
+            ((comment.size shr 8) and 0xFF).toByte(),
+            (comment.size and 0xFF).toByte(),
+        )
+        val bytes = "fLaC".toByteArray() + blockHeader + comment
+        val lyrics = kr.ai.cw.music.data.EmbeddedLyrics.parse(bytes)
+        org.junit.Assert.assertNotNull(lyrics)
+        org.junit.Assert.assertEquals(true, lyrics!!.synced)
+        org.junit.Assert.assertEquals(1_000L, lyrics.lines[0].startMs)
+    }
+
+    @org.junit.Test
+    fun mp4LyricsAtom() {
+        val text = "mp4 가사".toByteArray(Charsets.UTF_8)
+        val dataAtom = u32be(16 + text.size) +
+            "data".toByteArray() + u32be(1) + u32be(0) + text
+        val lyrAtom = u32be(8 + dataAtom.size) +
+            byteArrayOf(0xA9.toByte()) + "lyr".toByteArray() + dataAtom
+        val ftyp = u32be(16) + "ftyp".toByteArray() +
+            "M4A ".toByteArray() + u32be(0)
+        val lyrics = kr.ai.cw.music.data.EmbeddedLyrics
+            .parse(ftyp + lyrAtom)
+        org.junit.Assert.assertNotNull(lyrics)
+        org.junit.Assert.assertEquals("mp4 가사", lyrics!!.lines[0].text)
+    }
+
+    @org.junit.Test
+    fun unknownFormatReturnsNull() {
+        org.junit.Assert.assertNull(
+            kr.ai.cw.music.data.EmbeddedLyrics
+                .parse(byteArrayOf(1, 2, 3, 4, 5)),
+        )
+    }
+}
+
+class FinalAuditUnitTest {
+    @org.junit.Test
+    fun versionComparisonKeepsStableAboveBeta() {
+        val compare = kr.ai.cw.music.data.UpdateChecker::compareVersions
+        org.junit.Assert.assertTrue(compare("1.0.0", "1.0.0-beta.1") > 0)
+        org.junit.Assert.assertTrue(compare("0.2.0", "0.1.9") > 0)
+        org.junit.Assert.assertEquals(0, compare("0.1.0", "0.1.0"))
+        org.junit.Assert.assertTrue(
+            kr.ai.cw.music.data.UpdateChecker.isBeta("0.2.0-beta.1"),
+        )
+        org.junit.Assert.assertFalse(
+            kr.ai.cw.music.data.UpdateChecker.isBeta("0.2.0"),
+        )
+    }
+
+    @org.junit.Test
+    fun diagnosticsRedactSecrets() {
+        val redacted = kr.ai.cw.music.data.DiagnosticsLog.redact(
+            "password=hunter2 token: abc123 " +
+                "https://x/rest/ping.view?u=a&t=deadbeef&s=1",
+        )
+        org.junit.Assert.assertFalse(redacted.contains("hunter2"))
+        org.junit.Assert.assertFalse(redacted.contains("abc123"))
+        org.junit.Assert.assertFalse(redacted.contains("deadbeef"))
+    }
+
+    @org.junit.Test
+    fun errorMappingFollowsSpec() {
+        fun codeOf(code: Int?) =
+            kr.ai.cw.music.shared.navidrome.NavidromeResult.Failure(
+                "x", code,
+            ).toAppError().code
+        org.junit.Assert.assertEquals(
+            kr.ai.cw.music.data.AppErrorCode.AUTH_EXPIRED, codeOf(40),
+        )
+        org.junit.Assert.assertEquals(
+            kr.ai.cw.music.data.AppErrorCode.FORBIDDEN, codeOf(403),
+        )
+        org.junit.Assert.assertEquals(
+            kr.ai.cw.music.data.AppErrorCode.NOT_FOUND, codeOf(70),
+        )
+        org.junit.Assert.assertEquals(
+            kr.ai.cw.music.data.AppErrorCode.RATE_LIMITED, codeOf(429),
+        )
+        org.junit.Assert.assertFalse(
+            kr.ai.cw.music.data.AppErrorCode.FORBIDDEN.retryable,
+        )
+        org.junit.Assert.assertTrue(
+            kr.ai.cw.music.data.AppErrorCode.RATE_LIMITED.retryable,
         )
     }
 }

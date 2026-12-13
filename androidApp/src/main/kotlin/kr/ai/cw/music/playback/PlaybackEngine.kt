@@ -16,11 +16,28 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.Tracks
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.Executor
+import kr.ai.cw.music.data.SettingsStore
 import kr.ai.cw.music.shared.model.Track
+
+/**
+ * Actual decoder input format of the current source (spec 3.1:
+ * show the confirmed codec/bit depth/sample rate or bitrate,
+ * never the selected setting as if it were measured).
+ */
+data class ActualAudioFormat(
+    val mimeType: String?,
+    val codecs: String?,
+    val bitrateBps: Int?,
+    val sampleRateHz: Int?,
+    val channelCount: Int?,
+    /** True when the source is a local download file. */
+    val isLocal: Boolean,
+)
 
 /** Repeat cycle order (spec section 3.2): off -> all -> one -> off. */
 enum class RepeatMode { OFF, ALL, ONE }
@@ -54,7 +71,7 @@ enum class ShuffleMode { OFF, NORMAL, SMART }
  * auto-selected appends (spec 3.2) live here too.
  * Playback-state restore (spec 3.2, phase 9) is [restoreQueue];
  * persistence lives in data.PlaybackStateStore.
- * TODO: Gapless tuning.
+ * Gapless is the player's native behaviour (no crossfade).
  * EQ/ReplayGain live in the service (AudioEffects, phase 6).
  */
 class PlaybackController(context: Context) {
@@ -71,6 +88,9 @@ class PlaybackController(context: Context) {
     var currentIndex: Int by mutableIntStateOf(-1)
         private set
     var isPlaying: Boolean by mutableStateOf(false)
+
+    /** True when the queue played to its end (spec 3.2). */
+    var isEnded: Boolean by mutableStateOf(false)
         private set
     var positionMs: Long by mutableLongStateOf(0L)
         private set
@@ -102,6 +122,18 @@ class PlaybackController(context: Context) {
     var abStartMs: Long? by mutableStateOf(null)
         private set
     var abEndMs: Long? by mutableStateOf(null)
+        private set
+    /** Actual format of the playing source (spec 3.1). */
+    var actualFormat: ActualAudioFormat? by mutableStateOf(null)
+        private set
+    /** Player volume 0-1 for the full-player slider (UI-01). */
+    var volume: Float by mutableStateOf(
+        try {
+            SettingsStore(appContext).userVolume
+        } catch (e: Exception) {
+            1f
+        },
+    )
         private set
 
     val currentTrack: Track?
@@ -142,6 +174,7 @@ class PlaybackController(context: Context) {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            isEnded = playbackState == Player.STATE_ENDED
             syncFromPlayer()
         }
 
@@ -162,6 +195,11 @@ class PlaybackController(context: Context) {
         override fun onRepeatModeChanged(mode: Int) {
             repeatMode = mode.toRepeatMode()
         }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            refreshActualFormat()
+        }
+
 
         override fun onPlaybackParametersChanged(
             playbackParameters: androidx.media3.common.PlaybackParameters,
@@ -229,7 +267,99 @@ class PlaybackController(context: Context) {
         }
         repeatMode = player.repeatMode.toRepeatMode()
         playbackSpeed = player.playbackParameters.speed
+        refreshActualFormat()
         refreshDuration()
+    }
+
+    /** Reads the selected audio track format from the player. */
+    private fun refreshActualFormat() {
+        val player = controller ?: return
+        val uri = player.currentMediaItem?.localConfiguration?.uri
+        val isLocal = uri?.scheme == "file" || uri?.scheme == "content"
+        var found: ActualAudioFormat? = null
+        for (group in player.currentTracks.groups) {
+            if (!group.isSelected) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSelected(i)) continue
+                val format = group.getTrackFormat(i)
+                if (format.sampleMimeType?.startsWith("audio/") == true ||
+                    format.channelCount > 0
+                ) {
+                    found = ActualAudioFormat(
+                        mimeType = format.sampleMimeType,
+                        codecs = format.codecs,
+                        bitrateBps = format.bitrate
+                            .takeIf { it > 0 },
+                        sampleRateHz = format.sampleRate
+                            .takeIf { it > 0 },
+                        channelCount = format.channelCount
+                            .takeIf { it > 0 },
+                        isLocal = isLocal,
+                    )
+                }
+            }
+        }
+        actualFormat = found ?: if (player.currentMediaItem != null) {
+            ActualAudioFormat(null, null, null, null, null, isLocal)
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Replaces every queue source (quality change, spec 3.1):
+     * the current track resumes at the same position with the
+     * new source; play/pause intent is preserved.
+     */
+    fun replaceQueueSources(
+        tracks: List<Track>,
+        streamUrl: (Track) -> String,
+        coverUrl: (Track) -> String? = { null },
+        shouldReplace: (Int, Track) -> Boolean = { _, _ -> true },
+    ) {
+        if (tracks.isEmpty() || tracks.size != queue.size) return
+        val items = tracks.map {
+            trackToMediaItem(it, streamUrl(it), coverUrl(it))
+        }
+        withController { player ->
+            if (player.mediaItemCount != items.size) return@withController
+            val index = player.currentMediaItemIndex
+            val position = player.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = player.isPlaying
+            var replacedCurrent = false
+            items.forEachIndexed { i, item ->
+                if (shouldReplace(i, tracks[i])) {
+                    player.replaceMediaItem(i, item)
+                    if (i == index) replacedCurrent = true
+                }
+            }
+            if (replacedCurrent) {
+                player.prepare()
+                player.seekTo(index, position)
+                if (wasPlaying) player.play() else player.pause()
+                positionMs = position
+            }
+        }
+    }
+
+    /** Explicit pause (roaming block, mini-player close). */
+    fun pause() {
+        withController { player -> player.pause() }
+    }
+
+    /** Full-player volume slider (spec UI-01), 0-1. */
+    fun setVolume(value: Float) {
+        val target = value.coerceIn(0f, 1f)
+        volume = target
+        try {
+            SettingsStore(appContext).userVolume = target
+        } catch (e: Exception) {
+            // Volume still applies for this session.
+        }
+        withController { player -> player.volume = target }
+        // Re-run the gain stage so EQ/ReplayGain attenuation and
+        // the user volume compose instead of overwriting.
+        applyAudioSettings()
     }
 
     private fun Int.toRepeatMode(): RepeatMode = when (this) {
@@ -386,12 +516,23 @@ class PlaybackController(context: Context) {
     }
 
     fun previous() {
+        val always = try {
+            SettingsStore(appContext).previousAlways
+        } catch (e: Exception) {
+            false
+        }
         withController { player ->
-            // Spec section 6: 3 seconds or more restarts the track.
-            if (player.currentPosition >= 3_000L || !player.hasPreviousMediaItem()) {
+            // Spec section 6: 3 seconds or more restarts the
+            // track, unless "always previous" is set.
+            if (!always &&
+                (player.currentPosition >= 3_000L ||
+                    !player.hasPreviousMediaItem())
+            ) {
                 player.seekTo(0L)
-            } else {
+            } else if (player.hasPreviousMediaItem()) {
                 player.seekToPreviousMediaItem()
+            } else {
+                player.seekTo(0L)
             }
         }
     }
@@ -485,8 +626,8 @@ class PlaybackController(context: Context) {
     }
 
     /**
-     * Moves one queue entry by [delta] positions (up/down buttons;
-     * drag reorder is a later phase). No-op at the edges.
+     * Moves one queue entry by [delta] positions (up/down
+     * buttons; drag uses [moveInQueueTo]). No-op at the edges.
      */
     fun moveInQueue(index: Int, delta: Int) {
         val target = index + delta
@@ -530,6 +671,58 @@ class PlaybackController(context: Context) {
             trackToMediaItem(it, streamUrl(it), coverUrl(it))
         }
         withController { player -> player.addMediaItems(items) }
+    }
+
+    /** Sets repeat directly (settings default, spec 9.1-3). */
+    fun setRepeatMode(mode: RepeatMode) {
+        repeatMode = mode
+        val target = when (mode) {
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+        }
+        withController { player -> player.repeatMode = target }
+    }
+
+    /** Sets shuffle directly via the normal cycle (spec 9.1-3). */
+    fun setShuffleMode(mode: ShuffleMode) {
+        var guard = 0
+        while (shuffleMode != mode && guard < 3) {
+            toggleShuffle()
+            guard++
+        }
+    }
+
+    /**
+     * Moves one queue entry to an absolute position (drag
+     * reorder, spec UI-07), keeping the current track current.
+     */
+    fun moveInQueueTo(from: Int, to: Int) {
+        if (from !in queue.indices || to !in queue.indices ||
+            from == to
+        ) {
+            return
+        }
+        isRestoredPaused = false
+        val currentId = currentTrack?.id
+        val currentOccurrence = queue
+            .take(currentIndex + 1).count { it.id == currentId }
+        queue = queue.toMutableList().apply {
+            add(to, removeAt(from))
+        }
+        if (currentId != null) {
+            var seen = 0
+            val index = queue.indexOfFirst { track ->
+                if (track.id == currentId) {
+                    seen++
+                    seen == currentOccurrence
+                } else {
+                    false
+                }
+            }
+            if (index >= 0) currentIndex = index
+        }
+        withController { player -> player.moveMediaItem(from, to) }
     }
 
     /** 반복 끔 -> 전체 -> 한곡 -> 끔 (spec 3.2). */
@@ -640,6 +833,69 @@ class PlaybackController(context: Context) {
         queue = queue.map { if (it.id == trackId) it.copy(starred = starred) else it }
     }
 
+    /** Reflect a rating change in the local queue copy (spec 7). */
+    fun updateTrackRating(trackId: String, rating: Int?) {
+        queue = queue.map {
+            if (it.id == trackId) it.copy(rating = rating) else it
+        }
+    }
+
+    /**
+     * Inserts several tracks as user-added queue entries (spec
+     * 3.2): right after the current track, or at the end, keeping
+     * the given order. Direct additions play before auto-selected
+     * recommendations appended later.
+     */
+    fun insertTracks(
+        tracks: List<Track>,
+        afterCurrent: Boolean,
+        streamUrl: (Track) -> String,
+        coverUrl: (Track) -> String? = { null },
+    ) {
+        if (tracks.isEmpty()) return
+        if (queue.isEmpty()) {
+            playQueue(tracks, 0, streamUrl, coverUrl)
+            return
+        }
+        val insertAt = if (afterCurrent) {
+            (currentIndex + 1).coerceIn(0, queue.size)
+        } else {
+            queue.size
+        }
+        queue = queue.toMutableList().apply {
+            addAll(insertAt, tracks)
+        }
+        val items = tracks.map {
+            trackToMediaItem(it, streamUrl(it), coverUrl(it))
+        }
+        withController { player ->
+            player.addMediaItems(insertAt, items)
+        }
+    }
+
+    /** Removes several queue entries by index (spec UI-07). */
+    fun removeFromQueue(indexes: Set<Int>) {
+        if (indexes.isEmpty()) return
+        isRestoredPaused = false
+        val removedCurrent = currentIndex in indexes
+        val kept = queue.filterIndexed { index, _ -> index !in indexes }
+        val newIndex = when {
+            kept.isEmpty() -> -1
+            removedCurrent -> currentIndex.coerceAtMost(kept.lastIndex)
+            else -> currentIndex - indexes.count { it < currentIndex }
+        }
+        queue = kept
+        currentIndex = newIndex
+        withController { player ->
+            // Remove from the back so earlier indexes stay valid.
+            indexes.sortedDescending().forEach { index ->
+                if (index in 0 until player.mediaItemCount) {
+                    player.removeMediaItem(index)
+                }
+            }
+        }
+    }
+
     fun stop() {
         isRestoredPaused = false
         autoSelectedIds = emptySet()
@@ -714,8 +970,15 @@ with(track) {
         putString(TrackExtras.KEY_ALBUM_ID, albumId)
         putLong(TrackExtras.KEY_DURATION_SECONDS, durationSeconds ?: -1L)
         putInt(TrackExtras.KEY_TRACK_NUMBER, trackNumber ?: -1)
+        putInt(TrackExtras.KEY_DISC_NUMBER, discNumber ?: -1)
         putString(TrackExtras.KEY_COVER_ART_ID, coverArtId)
         putBoolean(TrackExtras.KEY_STARRED, starred)
+        putInt(TrackExtras.KEY_RATING, rating ?: 0)
+        putString(TrackExtras.KEY_SUFFIX, suffix)
+        putInt(TrackExtras.KEY_BIT_RATE, bitRateKbps ?: -1)
+        putLong(TrackExtras.KEY_SIZE_BYTES, sizeBytes ?: -1L)
+        putInt(TrackExtras.KEY_SAMPLING_RATE, samplingRateHz ?: -1)
+        putInt(TrackExtras.KEY_BIT_DEPTH, bitDepth ?: -1)
         putString(TrackExtras.KEY_ARTIST_ID, artistId)
         putString(TrackExtras.KEY_GENRE, genre)
         putInt(TrackExtras.KEY_YEAR, year ?: -1)
@@ -728,7 +991,14 @@ with(track) {
     val metadata = MediaMetadata.Builder()
         .setTitle(title)
         .setArtist(artist)
+        .setAlbumArtist(albumArtist)
         .setAlbumTitle(album)
+        .setGenre(genre)
+        .apply {
+            trackNumber?.let { setTrackNumber(it) }
+            discNumber?.let { setDiscNumber(it) }
+            year?.let { setReleaseYear(it) }
+        }
         .apply { coverUrl?.let { setArtworkUri(Uri.parse(it)) } }
         .setExtras(extras)
         .build()
@@ -755,8 +1025,15 @@ internal fun mediaItemToTrack(item: MediaItem): Track {
     val extras = metadata.extras
     val duration = extras?.getLong(TrackExtras.KEY_DURATION_SECONDS, -1L) ?: -1L
     val number = extras?.getInt(TrackExtras.KEY_TRACK_NUMBER, -1) ?: -1
+    val disc = extras?.getInt(TrackExtras.KEY_DISC_NUMBER, -1) ?: -1
     val year = extras?.getInt(TrackExtras.KEY_YEAR, -1) ?: -1
     val plays = extras?.getInt(TrackExtras.KEY_PLAY_COUNT, -1) ?: -1
+    val rating = extras?.getInt(TrackExtras.KEY_RATING, 0) ?: 0
+    val bitRate = extras?.getInt(TrackExtras.KEY_BIT_RATE, -1) ?: -1
+    val sizeBytes = extras?.getLong(TrackExtras.KEY_SIZE_BYTES, -1L) ?: -1L
+    val samplingRate =
+        extras?.getInt(TrackExtras.KEY_SAMPLING_RATE, -1) ?: -1
+    val bitDepth = extras?.getInt(TrackExtras.KEY_BIT_DEPTH, -1) ?: -1
     return Track(
         id = extras?.getString(TrackExtras.KEY_ID) ?: item.mediaId,
         title = extras?.getString(TrackExtras.KEY_TITLE)
@@ -770,8 +1047,15 @@ internal fun mediaItemToTrack(item: MediaItem): Track {
         albumId = extras?.getString(TrackExtras.KEY_ALBUM_ID),
         durationSeconds = if (duration >= 0L) duration else null,
         trackNumber = if (number >= 0) number else null,
+        discNumber = if (disc >= 0) disc else null,
         coverArtId = extras?.getString(TrackExtras.KEY_COVER_ART_ID),
         starred = extras?.getBoolean(TrackExtras.KEY_STARRED, false) ?: false,
+        rating = rating.takeIf { it > 0 },
+        suffix = extras?.getString(TrackExtras.KEY_SUFFIX),
+        bitRateKbps = bitRate.takeIf { it >= 0 },
+        sizeBytes = sizeBytes.takeIf { it >= 0L },
+        samplingRateHz = samplingRate.takeIf { it >= 0 },
+        bitDepth = bitDepth.takeIf { it >= 0 },
         artistId = extras?.getString(TrackExtras.KEY_ARTIST_ID),
         genre = extras?.getString(TrackExtras.KEY_GENRE),
         year = if (year >= 0) year else null,
@@ -797,6 +1081,7 @@ internal object TrackExtras {
     const val KEY_ALBUM_ID = "kr.ai.cw.music.ALBUM_ID"
     const val KEY_DURATION_SECONDS = "kr.ai.cw.music.DURATION_SECONDS"
     const val KEY_TRACK_NUMBER = "kr.ai.cw.music.TRACK_NUMBER"
+    const val KEY_DISC_NUMBER = "kr.ai.cw.music.DISC_NUMBER"
     const val KEY_COVER_ART_ID = "kr.ai.cw.music.COVER_ART_ID"
     const val KEY_STARRED = "kr.ai.cw.music.STARRED"
     const val KEY_ARTIST_ID = "kr.ai.cw.music.ARTIST_ID"
@@ -807,4 +1092,10 @@ internal object TrackExtras {
     const val KEY_RG_ALBUM = "kr.ai.cw.music.RG_ALBUM_DB"
     const val KEY_RG_TRACK_PEAK = "kr.ai.cw.music.RG_TRACK_PEAK"
     const val KEY_RG_ALBUM_PEAK = "kr.ai.cw.music.RG_ALBUM_PEAK"
+    const val KEY_RATING = "kr.ai.cw.music.RATING"
+    const val KEY_SUFFIX = "kr.ai.cw.music.SUFFIX"
+    const val KEY_BIT_RATE = "kr.ai.cw.music.BIT_RATE"
+    const val KEY_SIZE_BYTES = "kr.ai.cw.music.SIZE_BYTES"
+    const val KEY_SAMPLING_RATE = "kr.ai.cw.music.SAMPLING_RATE"
+    const val KEY_BIT_DEPTH = "kr.ai.cw.music.BIT_DEPTH"
 }
