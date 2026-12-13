@@ -1,0 +1,95 @@
+package kr.ai.cw.music.shared.model
+
+/** Which kind of music server an account belongs to (spec section 2). */
+enum class ServerKind {
+    /** CW Music: fixed address, address field hidden in the UI. */
+    CW_MUSIC,
+
+    /** Any other Navidrome server: user enters name and address. */
+    GENERIC_NAVIDROME,
+}
+
+/**
+ * A registered music server. [baseUrl] is normalized (no trailing slash,
+ * scheme included). The server identity must stay stable across display-name
+ * changes in later phases (downloads are keyed by server id + song id).
+ */
+data class MusicServer(
+    val name: String,
+    val baseUrl: String,
+    val kind: ServerKind,
+) {
+    companion object {
+        const val CW_MUSIC_BASE_URL: String = "https://music.cw.ai.kr"
+        const val CW_MUSIC_NAME: String = "CW Music"
+
+        fun cwMusic(): MusicServer =
+            MusicServer(name = CW_MUSIC_NAME, baseUrl = CW_MUSIC_BASE_URL, kind = ServerKind.CW_MUSIC)
+    }
+}
+
+/**
+ * Login credentials. The password must never be logged, persisted in plain
+ * text, or included in backups/diagnostics (spec sections 9.2, 9.6, 9.8).
+ * [toString] is redacted on purpose.
+ */
+class Credentials(
+    val username: String,
+    val password: String,
+) {
+    override fun toString(): String = "Credentials(username=$username, password=<redacted>)"
+}
+
+/** Result of a successful server ping / login validation. */
+data class ServerInfo(
+    val subsonicVersion: String?,
+    val serverType: String?,
+    val serverVersion: String?,
+    val openSubsonic: Boolean,
+)
+
+/** Minimal library models; expanded in the library-sync phase. */
+data class Artist(
+    val id: String,
+    val name: String,
+    val albumCount: Int? = null,
+    val coverArtId: String? = null,
+)
+
+data class Album(
+    val id: String,
+    val name: String,
+    val artist: String? = null,
+    val artistId: String? = null,
+    val year: Int? = null,
+    val songCount: Int? = null,
+    val durationSeconds: Long? = null,
+    val coverArtId: String? = null,
+)
+
+data class Track(
+    val id: String,
+    val title: String,
+    val artist: String? = null,
+    val album: String? = null,
+    val albumId: String? = null,
+    val durationSeconds: Long? = null,
+    val trackNumber: Int? = null,
+    val suffix: String? = null,
+    val bitRateKbps: Int? = null,
+    val coverArtId: String? = null,
+    val starred: Boolean = false,
+    val rating: Int? = null,
+)
+
+/** Playback states from the Player spec section 8.3 (skeleton only). */
+enum class PlaybackState {
+    IDLE,
+    PREPARING,
+    PLAYING,
+    PAUSED,
+    BUFFERING,
+    REMOTE,
+    ENDED,
+    ERROR,
+}
