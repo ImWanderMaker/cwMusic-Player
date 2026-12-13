@@ -313,11 +313,11 @@ fun HomeScreen(
                             }
                             visibleSections.forEach { section ->
                                 homeSection(
+                                    session = session,
                                     featured = section == visibleSections.first(),
-                                    session,
-                                    sectionTitles.getValue(section),
-                                    data[section].orEmpty(),
-                                    onAlbumClick,
+                                    title = sectionTitles.getValue(section),
+                                    albums = data[section].orEmpty(),
+                                    onAlbumClick = onAlbumClick,
                                     onViewAll = {
                                         viewAllSection = section
                                     },
@@ -494,12 +494,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).clickable(onClick = onViewAll),
-                )
-                androidx.compose.material3.IconButton(onClick = onViewAll) {
-                    Glyph(Mark.Right, stringResource(R.string.common_view_all), size = 18.dp)
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).clickable(onClick = onViewAll),
+            )
+            androidx.compose.material3.IconButton(onClick = onViewAll) {
+                Glyph(Mark.Right, stringResource(R.string.common_view_all), size = 18.dp)
             }
         }
     }
