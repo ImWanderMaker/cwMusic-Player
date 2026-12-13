@@ -1,5 +1,7 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.foundation.layout.width
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -311,6 +313,7 @@ fun HomeScreen(
                             }
                             visibleSections.forEach { section ->
                                 homeSection(
+                                    featured = section == visibleSections.first(),
                                     session,
                                     sectionTitles.getValue(section),
                                     data[section].orEmpty(),
@@ -455,9 +458,7 @@ private fun ContinueListeningCard(card: ContinueListening) {
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Button(onClick = card.onPlay) {
-                Text(text = "▶ " + playLabel)
-            }
+            DeckButton(Mark.Play, playLabel, big = true, click = card.onPlay)
         }
         val fraction = if (card.durationMs > 0L) {
             (card.positionMs.toFloat() / card.durationMs.toFloat())
@@ -476,6 +477,7 @@ private fun ContinueListeningCard(card: ContinueListening) {
 
 private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(
     session: Session,
+    featured: Boolean,
     title: String,
     albums: List<Album>,
     onAlbumClick: (Album) -> Unit,
@@ -491,20 +493,37 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onViewAll) {
-                Text(stringResource(R.string.common_view_all))
+                style = MaterialTheme.typography.titleLarge,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).clickable(onClick = onViewAll),
+                )
+                androidx.compose.material3.IconButton(onClick = onViewAll) {
+                    Glyph(Mark.Right, stringResource(R.string.common_view_all), size = 18.dp)
             }
         }
     }
-    items(albums, key = { "$title-${it.id}" }) { album ->
-        AlbumRow(
-            album = album,
-            coverUrl = session.coverUrl(album.coverArtId),
-            onClick = { onAlbumClick(album) },
-        )
+    item(key = "albums-$title") {
+        LazyRow(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(bottom = 16.dp),
+        ) {
+            items(albums, key = { it.id }) { album ->
+                val edge = if (featured) 150.dp else 110.dp
+                Column(Modifier.width(edge).clickable { onAlbumClick(album) }) {
+                    CoverImage(session.coverUrl(album.coverArtId, sizePx = 480), album.name, size = edge)
+                    Text(album.name, modifier = Modifier.padding(top = 7.dp),
+                        style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    album.artist?.let { artist ->
+                        Text(artist, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -651,6 +670,9 @@ fun LibraryScreen(
     val current = category
     if (current == null) {
         LazyColumn(modifier = Modifier.fillMaxSize()) {
+            item { Text(stringResource(R.string.tab_library),
+                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.headlineMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
             items(LibraryCategory.entries, key = { it.name }) { entry ->
                 Row(
                     modifier = Modifier
@@ -659,23 +681,28 @@ fun LibraryScreen(
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = entry.icon,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(end = 16.dp),
-                    )
+                    Glyph(when (entry) {
+                        LibraryCategory.ALL_TRACKS -> Mark.Song
+                        LibraryCategory.ARTISTS -> Mark.Artist
+                        LibraryCategory.ALBUM_ARTISTS -> Mark.Artists
+                        LibraryCategory.ALBUMS -> Mark.Record
+                        LibraryCategory.GENRES -> Mark.Genre
+                        LibraryCategory.YEARS -> Mark.Calendar
+                        LibraryCategory.FAVORITES -> Mark.Heart
+                        LibraryCategory.RECENT -> Mark.Clock
+                        LibraryCategory.RATED -> Mark.Star
+                    }, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 16.dp))
                     Text(
                         text = stringResource(entry.titleRes),
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = "›",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Glyph(Mark.Right, color = MaterialTheme.colorScheme.onSurfaceVariant, size = 18.dp)
+                    }
+                    androidx.compose.material3.HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .1f),
                     )
-                }
             }
         }
         return
@@ -1771,6 +1798,8 @@ fun SearchScreen(
             value = state.query,
             onValueChange = { state.query = it },
             label = { Text(stringResource(R.string.search_label)) },
+            leadingIcon = { Glyph(Mark.Search) },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
             placeholder = {
                 Text(stringResource(R.string.search_placeholder))
             },
@@ -2504,15 +2533,18 @@ fun AlbumDetailScreen(
                     Button(
                         onClick = { onPlayTracks(displayed, 0) },
                         enabled = displayed.isNotEmpty(),
-                    ) { Text(stringResource(R.string.common_play_all)) }
+                    ) {
+                        Glyph(Mark.Play, size = 18.dp)
+                        Text(stringResource(R.string.common_play_all), Modifier.padding(start = 6.dp))
+                    }
                     TextButton(
                         onClick = { actions.onShufflePlay(displayed) },
                         enabled = displayed.isNotEmpty(),
-                    ) { Text(stringResource(R.string.common_shuffle_play)) }
+                    ) { Glyph(Mark.Shuffle, stringResource(R.string.common_shuffle_play)) }
                     TextButton(
                         onClick = { onDownloadAll(detail.tracks) },
                         enabled = detail.tracks.isNotEmpty(),
-                    ) { Text(stringResource(R.string.album_download)) }
+                    ) { Glyph(Mark.Download, stringResource(R.string.album_download)) }
                     TextButton(
                         onClick = {
                             actions.onAddToPlaylistTracks(detail.tracks)

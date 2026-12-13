@@ -509,7 +509,7 @@ fun PlaylistsScreen(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp),
-        ) { Text("+") }
+         ) { Glyph(Mark.Plus, stringResource(R.string.playlists_create)) }
     }
 
     if (showCreate) {
@@ -673,9 +673,8 @@ private fun PlaylistMenuButton(menu: PlaylistMenuCallbacks) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         val menuLabel = stringResource(R.string.a11y_playlist_menu)
-        Text(
-            text = "⋮",
-            style = MaterialTheme.typography.titleMedium,
+        Glyph(
+            mark = Mark.More,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .clickable { expanded = true }
@@ -1230,18 +1229,19 @@ fun PlaylistDetailScreen(
                     Button(
                         onClick = { onPlayTracks(displayed, 0) },
                         enabled = displayed.isNotEmpty(),
-                    ) { Text(stringResource(R.string.common_play_all)) }
+                    ) {
+                        Glyph(Mark.Play, size = 18.dp)
+                        Text(stringResource(R.string.common_play_all), Modifier.padding(start = 6.dp))
+                    }
                     TextButton(
                         onClick = { actions.onShufflePlay(displayed) },
                         enabled = displayed.isNotEmpty(),
-                    ) { Text(stringResource(R.string.common_shuffle_play)) }
+                    ) { Glyph(Mark.Shuffle, stringResource(R.string.common_shuffle_play)) }
                     TextButton(
                         onClick = { onDownloadAll(current.tracks) },
                         enabled = current.tracks.isNotEmpty(),
                     ) {
-                        Text(
-                            stringResource(R.string.playlists_download_all),
-                        )
+                        Glyph(Mark.Download, stringResource(R.string.playlists_download_all))
                     }
                     if (!current.playlist.readOnly) {
                         TextButton(onClick = { showAddTracks = true }) {

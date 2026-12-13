@@ -2442,6 +2442,10 @@ private fun AppContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val accountHint = stringResource(R.string.top_account_hint)
+                Box(Modifier.padding(end = 10.dp).size(28.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Glyph(Mark.Record, color = MaterialTheme.colorScheme.background, size = 19.dp)
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -2450,13 +2454,15 @@ private fun AppContent(
                         },
                 ) {
                     Text(
-                        text = session.server.name,
+                        text = if (tab == Tab.HOME && detailStack.isEmpty()) stringResource(R.string.app_name) else session.server.name,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = session.credentials.username,
+                        text = if (tab == Tab.HOME && detailStack.isEmpty())
+                            session.server.name + " · " + session.credentials.username else session.credentials.username,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -2471,9 +2477,7 @@ private fun AppContent(
                     )
                 }
                 // Settings entry (spec 9.1); logout lives there now.
-                TextButton(onClick = { showSettings = true }) {
-                    Text(stringResource(R.string.top_settings))
-                }
+                DeckButton(Mark.Gear, stringResource(R.string.top_settings)) { showSettings = true }
             }
         },
         bottomBar = {
@@ -2515,7 +2519,7 @@ private fun AppContent(
                     )
                 }
                 if (!wideWindow) {
-                NavigationBar {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                     Tab.entries.forEach { item ->
                         NavigationBarItem(
                             selected = tab == item && detailStack.isEmpty(),
@@ -2523,10 +2527,22 @@ private fun AppContent(
                                 tab = item
                                 detailStack = emptyList()
                             },
-                            // TODO(phase 5): proper icons; text labels
-                            // keep us free of a new icon dependency.
-                            icon = { Text(stringResource(item.labelRes)) },
-                            label = { Text(stringResource(item.labelRes)) },
+                            icon = {
+                                Glyph(when (item) {
+                                    Tab.HOME -> Mark.Home
+                                    Tab.SEARCH -> Mark.Search
+                                    Tab.LIBRARY -> Mark.Library
+                                    Tab.PLAYLISTS -> Mark.Playlist
+                                    Tab.DOWNLOADS -> Mark.Download
+                                }, solid = item == Tab.HOME && tab == item && detailStack.isEmpty())
+                            },
+                            label = { Text(stringResource(item.labelRes), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall) },
+                            colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                            ),
                         )
                     }
                 }
@@ -2550,11 +2566,21 @@ private fun AppContent(
                                 detailStack = emptyList()
                             },
                             icon = {
-                                Text(stringResource(item.labelRes))
+                                Glyph(when (item) {
+                                    Tab.HOME -> Mark.Home
+                                    Tab.SEARCH -> Mark.Search
+                                    Tab.LIBRARY -> Mark.Library
+                                    Tab.PLAYLISTS -> Mark.Playlist
+                                    Tab.DOWNLOADS -> Mark.Download
+                                }, solid = item == Tab.HOME && tab == item && detailStack.isEmpty())
                             },
-                            label = {
-                                Text(stringResource(item.labelRes))
-                            },
+                            label = { Text(stringResource(item.labelRes), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall) },
+                            colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                            ),
                         )
                     }
                 }
@@ -2890,8 +2916,9 @@ private fun MiniPlayer(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClickLabel = openPlayerLabel, onClick = onOpenPlayer)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Remembered: coverUrl() mints a fresh auth token per
@@ -2902,7 +2929,7 @@ private fun MiniPlayer(
             }
             CoverImage(
                 coverUrl = miniCoverUrl,
-                label = track.album ?: track.title,
+                label = track.album ?: track.title, size = 44.dp,
             )
             Column(
                 modifier = Modifier
@@ -2933,33 +2960,12 @@ private fun MiniPlayer(
                 },
             )
             val nextLabel = stringResource(R.string.a11y_next)
-            TextButton(
-                onClick = { playback.previous() },
-                modifier = Modifier.semantics {
-                    contentDescription = previousLabel
-                },
-            ) { Text("⏮") }
-            TextButton(
-                onClick = { playback.togglePlayPause() },
-                modifier = Modifier.semantics {
-                    contentDescription = playPauseLabel
-                },
-            ) {
-                Text(if (playback.isPlaying) "❚❚" else "▶")
+            DeckButton(Mark.Previous, previousLabel) { playback.previous() }
+            DeckButton(if (playback.isPlaying) Mark.Pause else Mark.Play, playPauseLabel, active = true) {
+                playback.togglePlayPause()
             }
-            TextButton(
-                onClick = { playback.next() },
-                modifier = Modifier.semantics {
-                    contentDescription = nextLabel
-                },
-            ) { Text("⏭") }
-            val closeLabel = stringResource(R.string.a11y_close_mini_player)
-            TextButton(
-                onClick = onClose,
-                modifier = Modifier.semantics {
-                    contentDescription = closeLabel
-                },
-            ) { Text("⌄") }
+            DeckButton(Mark.Next, nextLabel) { playback.next() }
+            DeckButton(Mark.Down, stringResource(R.string.a11y_close_mini_player), click = onClose)
         }
         val fraction = if (playback.durationMs > 0L) {
             (playback.positionMs.toFloat() / playback.durationMs.toFloat())

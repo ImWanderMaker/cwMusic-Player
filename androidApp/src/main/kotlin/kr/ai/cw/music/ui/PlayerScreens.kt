@@ -1,5 +1,7 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.foundation.border
+
 import kr.ai.cw.music.R
 import androidx.activity.compose.BackHandler
 import kr.ai.cw.music.data.EmbeddedLyrics
@@ -221,17 +223,13 @@ fun FullPlayerScreen(
                         .fillMaxSize()
                         .background(
                             MaterialTheme.colorScheme.background
-                                .copy(alpha = 0.82f),
+                                .copy(alpha = 0.64f),
                         )
                         .padding(8.dp),
                 )
             }
             if (heartBurst) {
-                Text(
-                    text = "♥",
-                    style = MaterialTheme.typography.displayLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                Glyph(Mark.Heart, color = MaterialTheme.colorScheme.primary, size = 76.dp, solid = true)
             }
         }
     }
@@ -241,33 +239,39 @@ fun FullPlayerScreen(
             modifier = modifier.verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = stringResource(R.string.widget_this_device),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.titleLarge,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-            val subtitle = listOfNotNull(track.artist, track.album)
-                .joinToString(" · ")
-            if (subtitle.isNotEmpty()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 4.dp),
+            Row(
+                Modifier.border(1.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Glyph(Mark.Volume, color = MaterialTheme.colorScheme.primary, size = 16.dp)
+                Text(stringResource(R.string.widget_this_device), Modifier.padding(start = 6.dp),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(track.title, style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val subtitle = listOfNotNull(track.artist, track.album)
+                        .joinToString(" · ")
+                    if (subtitle.isNotEmpty()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+                DeckButton(Mark.Heart, stringResource(R.string.player_favorite),
+                    active = track.starred, enabled = !offlineMode) { toggleFavorite() }
+                DownloadStateButton(
+                    isDownloaded = isDownloaded, state = downloadState,
+                    enabled = !offlineMode || isDownloaded, onClick = { onDownloadToggle(track) },
                 )
             }
-
             // Actual quality of the playing source (spec 3.1):
             // decoder-confirmed codec/bitrate/sample rate, with
             // local-vs-streaming source. The selected setting is
@@ -315,7 +319,7 @@ fun FullPlayerScreen(
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                 )
             }
 
@@ -330,7 +334,7 @@ fun FullPlayerScreen(
                 0f
             }
             val seekLabel = stringResource(R.string.a11y_seek)
-            Slider(
+            DeckSlider(
                 value = fraction,
                 onValueChange = { scrubFraction = it },
                 onValueChangeFinished = {
@@ -342,7 +346,7 @@ fun FullPlayerScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp)
+                    .padding(top = 2.dp)
                     .semantics { contentDescription = seekLabel },
             )
             Row(
@@ -365,26 +369,16 @@ fun FullPlayerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp),
+                    .padding(top = 3.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { playback.toggleShuffle() }) {
-                    Text(
-                        text = stringResource(
-                            if (playback.shuffleMode == ShuffleMode.SMART) {
-                                R.string.player_shuffle_smart
-                            } else {
-                                R.string.player_shuffle
-                            },
-                        ),
-                        color = if (playback.shuffleEnabled) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
+                DeckButton(Mark.Shuffle,
+                    stringResource(if (playback.shuffleMode == ShuffleMode.SMART)
+                        R.string.player_shuffle_smart else R.string.player_shuffle),
+                    active = playback.shuffleEnabled,
+                    badge = if (playback.shuffleMode == ShuffleMode.SMART) "✦" else null,
+                ) { playback.toggleShuffle() }
                 val previousLabel = stringResource(R.string.a11y_previous)
                 val playPauseLabel = stringResource(
                     if (playback.isPlaying) {
@@ -394,87 +388,34 @@ fun FullPlayerScreen(
                     },
                 )
                 val nextLabel = stringResource(R.string.a11y_next)
-                TextButton(
-                    onClick = { playback.previous() },
-                    modifier = Modifier.semantics {
-                        contentDescription = previousLabel
-                    },
-                ) { Text("⏮") }
-                TextButton(
-                    onClick = { playback.togglePlayPause() },
-                    modifier = Modifier.semantics {
-                        contentDescription = playPauseLabel
-                    },
-                ) {
-                    Text(
-                        text = if (playback.isPlaying) "❚❚" else "▶",
-                        style = MaterialTheme.typography.headlineMedium,
-                    )
-                }
-                TextButton(
-                    onClick = { playback.next() },
-                    modifier = Modifier.semantics {
-                        contentDescription = nextLabel
-                    },
-                ) { Text("⏭") }
-                TextButton(onClick = { playback.cycleRepeat() }) {
-                    Text(
-                        text = when (playback.repeatMode) {
-                            RepeatMode.OFF ->
-                                stringResource(R.string.player_repeat)
-                            RepeatMode.ALL ->
-                                stringResource(R.string.player_repeat_all)
-                            RepeatMode.ONE ->
-                                stringResource(R.string.player_repeat_one)
-                        },
-                        color = if (playback.repeatMode == RepeatMode.OFF) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                    )
-                }
+                DeckButton(Mark.Previous, previousLabel) { playback.previous() }
+                DeckButton(if (playback.isPlaying) Mark.Pause else Mark.Play,
+                    playPauseLabel, big = true) { playback.togglePlayPause() }
+                DeckButton(Mark.Next, nextLabel) { playback.next() }
+                DeckButton(Mark.Repeat, stringResource(when (playback.repeatMode) {
+                    RepeatMode.OFF -> R.string.player_repeat
+                    RepeatMode.ALL -> R.string.player_repeat_all
+                    RepeatMode.ONE -> R.string.player_repeat_one
+                }), active = playback.repeatMode != RepeatMode.OFF,
+                    badge = if (playback.repeatMode == RepeatMode.ONE) "1" else null,
+                ) { playback.cycleRepeat() }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    enabled = !offlineMode,
-                    onClick = { toggleFavorite() },
-                ) {
-                    Text(
-                        text = (if (track.starred) "♥ " else "♡ ") +
-                            stringResource(R.string.player_favorite),
-                        color = if (track.starred) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-                DownloadStateButton(
-                    isDownloaded = isDownloaded,
-                    state = downloadState,
-                    enabled = !offlineMode || isDownloaded,
-                    onClick = { onDownloadToggle(track) },
-                )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Glyph(Mark.Volume, stringResource(R.string.player_volume), size = 20.dp)
+                DeckSlider(value = playback.volume, onValueChange = { playback.applyVolume(it) },
+                    modifier = Modifier.weight(1f).padding(start = 12.dp))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = { showLyrics = !showLyrics }) {
-                    Text(
-                        text = stringResource(R.string.player_lyrics),
-                        color = if (showLyrics) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
+                    val tint = if (showLyrics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    Glyph(Mark.Song, color = tint, size = 19.dp)
+                    Text(stringResource(R.string.player_lyrics), Modifier.padding(start = 8.dp), color = tint)
                 }
                 TextButton(onClick = onOpenQueue) {
-                    Text(stringResource(R.string.player_queue))
+                    Glyph(Mark.Queue, color = MaterialTheme.colorScheme.onSurface, size = 20.dp)
+                    Text(stringResource(R.string.player_queue), Modifier.padding(start = 8.dp),
+                        color = MaterialTheme.colorScheme.onSurface)
                 }
             }
 
@@ -502,9 +443,7 @@ fun FullPlayerScreen(
                         }
                     },
                 )
-                TextButton(onClick = { showDetails = true }) {
-                    Text(stringResource(R.string.player_details))
-                }
+
                 TextButton(
                     enabled = !offlineMode,
                     onClick = {
@@ -518,39 +457,16 @@ fun FullPlayerScreen(
                 ) { Text(stringResource(R.string.common_share)) }
             }
 
-            // Volume slider (spec UI-01).
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.player_volume),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Slider(
-                    value = playback.volume,
-                    onValueChange = { playback.applyVolume(it) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 12.dp),
-                )
-            }
-
             PlaybackExtrasRow(playback = playback)
         }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-        ) {
-            TextButton(onClick = onBack) {
-                Text(stringResource(R.string.player_close))
-            }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            DeckButton(Mark.Down, stringResource(R.string.player_close), click = onBack)
+            Text(stringResource(R.string.tv_section_now_playing), style = MaterialTheme.typography.titleMedium)
+            DeckButton(Mark.More, stringResource(R.string.player_details)) { showDetails = true }
         }
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val boxMaxWidth = maxWidth
@@ -584,14 +500,14 @@ fun FullPlayerScreen(
                     val lpSize = if (lyricsFullscreen && showLyrics) {
                         boxMaxHeight * 0.55f
                     } else {
-                        minOf(boxMaxWidth * 0.85f, boxMaxHeight * 0.42f)
+                        minOf(boxMaxWidth * 0.84f, boxMaxHeight * 0.445f)
                     }
                     lpAndLyrics(Modifier.size(lpSize))
                     controls(
                         Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .padding(top = 16.dp),
+                            .padding(top = 12.dp),
                     )
                 }
             }
@@ -690,34 +606,17 @@ private fun RotatingLp(
             },
         contentAlignment = Alignment.Center,
     ) {
+        VinylSurface(Modifier.fillMaxSize())
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { rotationZ = angle },
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val radius = size.minDimension / 2f
-                drawCircle(
-                    color = androidx.compose.ui.graphics.Color.Black,
-                    radius = radius,
-                )
-                // Groove rings.
-                var ring = radius * 0.92f
-                while (ring > radius * 0.42f) {
-                    drawCircle(
-                        color = androidx.compose.ui.graphics.Color
-                            .White.copy(alpha = 0.08f),
-                        radius = ring,
-                        style = androidx.compose.ui.graphics.drawscope
-                            .Stroke(width = 1.5f),
-                    )
-                    ring -= radius * 0.07f
-                }
-            }
+
             Box(
                 modifier = Modifier
-                    .fillMaxSize(0.62f)
+                    .fillMaxSize(0.44f)
                     .clip(CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
@@ -728,11 +627,9 @@ private fun RotatingLp(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            Canvas(modifier = Modifier.fillMaxSize(0.08f)) {
-                drawCircle(
-                    color = androidx.compose.ui.graphics.Color.White,
-                    radius = size.minDimension / 2f,
-                )
+            Canvas(modifier = Modifier.fillMaxSize(0.037f)) {
+                drawCircle(androidx.compose.ui.graphics.Color(0x66FFFFFF))
+                drawCircle(androidx.compose.ui.graphics.Color(0xFF08080A), radius = size.minDimension * .42f)
             }
         }
     }
@@ -764,7 +661,7 @@ private fun DownloadStateButton(
             else -> R.string.player_download_start
         },
     )
-    TextButton(
+    androidx.compose.material3.IconButton(
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.semantics { contentDescription = label },
@@ -777,10 +674,7 @@ private fun DownloadStateButton(
                     .background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "↓",
-                    color = MaterialTheme.colorScheme.onPrimary,
-                )
+                Glyph(Mark.Download, color = MaterialTheme.colorScheme.onPrimary, size = 18.dp)
             }
             state is DownloadState.Downloading -> {
                 val fraction = state.fraction
@@ -795,24 +689,9 @@ private fun DownloadStateButton(
                     )
                 }
             }
-            state is DownloadState.Failed -> Text(
-                text = "↓!",
-                color = MaterialTheme.colorScheme.error,
-            )
-            state != null -> Text(
-                text = "◷",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(text = "↓")
-                Box(
-                    modifier = Modifier
-                        .size(width = 16.dp, height = 2.dp)
-                        .background(
-                            MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                )
-            }
+            state is DownloadState.Failed -> Glyph(Mark.Alert, color = MaterialTheme.colorScheme.error)
+            state != null -> Glyph(Mark.Clock, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> Glyph(Mark.Download)
         }
     }
 }

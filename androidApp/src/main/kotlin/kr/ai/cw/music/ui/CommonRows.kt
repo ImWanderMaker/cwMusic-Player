@@ -1,5 +1,8 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+
 import kr.ai.cw.music.R
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.ui.semantics.semantics
@@ -338,6 +341,7 @@ fun CoverImage(
             .then(
                 if (size > 0.dp) Modifier.size(size) else Modifier,
             )
+            .clip(RoundedCornerShape(5.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
@@ -796,7 +800,7 @@ fun TrackRow(
                     }
                 },
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selectionMode) {
@@ -829,7 +833,7 @@ fun TrackRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = track.title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                     color = if (isCurrent) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -854,6 +858,7 @@ fun TrackRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -867,17 +872,7 @@ fun TrackRow(
                 )
             }
         }
-        if (isDownloaded) {
-            val downloadedLabel = stringResource(R.string.a11y_downloaded)
-            Text(
-                text = "⬇",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .semantics { contentDescription = downloadedLabel },
-            )
-        }
+
         if (!selectionMode && (onToggleStar != null ||
                 menuActions?.onToggleStar != null)
         ) {
@@ -888,19 +883,14 @@ fun TrackRow(
                     R.string.a11y_favorite_add
                 },
             )
-            Text(
-                text = if (starred) "♥" else "♡",
-                style = MaterialTheme.typography.titleMedium,
+            Glyph(
+                mark = Mark.Heart, solid = starred,
                 color = if (starred) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 modifier = Modifier
-                    .sizeIn(
-                        minWidth = if (compact) 40.dp else 48.dp,
-                        minHeight = if (compact) 40.dp else 48.dp,
-                    )
                     .clickable {
                         starred = !starred
                         val action = onToggleStar
@@ -908,24 +898,38 @@ fun TrackRow(
                         action?.invoke()
                     }
                     .semantics { contentDescription = favoriteLabel }
-                    .padding(8.dp),
+                    .padding(if (compact) 9.dp else 13.dp),
             )
+        }
+        val saved = isDownloaded || menuActions?.isDownloaded == true
+        val toggle = menuActions?.onToggleDownload
+        if (saved || (!compact && !selectionMode && toggle != null)) {
+            val action = if (!selectionMode && !compact) toggle else null
+            val label = stringResource(when {
+                saved && action != null -> R.string.player_download_delete
+                saved -> R.string.a11y_downloaded
+                else -> R.string.player_download_start
+            })
+            Box(Modifier.then(if (action != null) Modifier.clickable(onClick = action) else Modifier)
+                .size(if (action != null) 48.dp else 26.dp), contentAlignment = Alignment.Center) {
+                if (saved) {
+                    Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        Glyph(Mark.Download, label, MaterialTheme.colorScheme.onPrimary, 16.dp)
+                    }
+                } else Glyph(Mark.Download, label, size = 20.dp)
+            }
         }
         if (!selectionMode && menuActions != null) {
             Box {
                 val menuLabel = stringResource(R.string.a11y_track_menu)
-                Text(
-                    text = "⋮",
-                    style = MaterialTheme.typography.titleMedium,
+                Glyph(
+                    mark = Mark.More,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
-                        .sizeIn(
-                        minWidth = if (compact) 40.dp else 48.dp,
-                        minHeight = if (compact) 40.dp else 48.dp,
-                    )
                         .clickable { menuExpanded = true }
                         .semantics { contentDescription = menuLabel }
-                        .padding(8.dp),
+                        .padding(if (compact) 9.dp else 12.dp),
                 )
                 TrackMenu(
                     actions = menuActions,
