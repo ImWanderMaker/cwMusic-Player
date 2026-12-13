@@ -316,3 +316,21 @@ class FinalAuditUnitTest {
         )
     }
 }
+
+class HomeAndReorderTest {
+    @Test fun crossingRequiresMoreThanHalfOfTheActualNeighbour() {
+        assertEquals(false, kr.ai.cw.music.ui.crossedRow(52f, 100))
+        assertEquals(true, kr.ai.cw.music.ui.crossedRow(-60f, 100))
+        assertEquals(false, kr.ai.cw.music.ui.crossedRow(-60f, 140))
+        assertEquals(false, kr.ai.cw.music.ui.crossedRow(100f, 0))
+    }
+
+    @Test fun fiveUniqueSuggestionsWithoutTheSeed() {
+        val candidates = (0..8).map { kr.ai.cw.music.shared.model.Track("$it", "Song $it") }
+        val mix = kr.ai.cw.music.data.selectAutoTracks(
+            listOf(candidates.first()), candidates + candidates, setOf("0"), count = 5,
+        )
+        assertEquals(5, mix.distinctBy { it.id }.size)
+        assertEquals(false, mix.any { it.id == "0" })
+    }
+}

@@ -248,13 +248,8 @@ fun DownloadsScreen(
                 )
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = query, onValueChange = { query = it },
-                        placeholder = { Text(stringResource(R.string.downloads_search_short), maxLines = 1) },
-                        leadingIcon = { Glyph(Mark.Search, size = 19.dp) },
-                        singleLine = true, modifier = Modifier.weight(1f),
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                    )
+                    MusicSearchField(query, { query = it }, R.string.downloads_search_short,
+                        Modifier.weight(1f), compact = true)
                     if (!selectionMode) {
                         DownloadChoice(Mark.Sort, R.string.common_sort, sorts, sort, DownloadSort.DATE) { sort = it }
                         DownloadChoice(Mark.Group, R.string.downloads_group_by, groups, group, DownloadGroup.ALL) { group = it }
@@ -672,15 +667,8 @@ fun OfflineLibraryScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
         if (searchable) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = { Text(stringResource(R.string.downloads_search_label)) },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-            )
+            MusicSearchField(query, { query = it }, R.string.downloads_search_label,
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         }
         if (tracks.isEmpty()) {
             MessageBox(stringResource(R.string.downloads_none))

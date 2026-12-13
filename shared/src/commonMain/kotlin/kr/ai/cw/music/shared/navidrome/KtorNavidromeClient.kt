@@ -310,6 +310,7 @@ internal fun parseTrack(obj: JsonObject): Track? {
         composer = obj.str("composer"),
         created = obj.str("created"),
         played = obj.str("played"),
+        libraryPath = obj.str("path"),
     )
 }
 

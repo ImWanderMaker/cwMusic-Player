@@ -312,15 +312,8 @@ fun SettingsScreen(
         Box(modifier = Modifier.weight(1f)) {
         when (category) {
             null -> Column(modifier = Modifier.fillMaxSize()) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text(stringResource(R.string.settings_search_label)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                )
+                MusicSearchField(query, { query = it }, R.string.settings_search_label,
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
                 val needle = query.trim().lowercase()
                 val visible = SettingsCategory.entries.filter { item ->
                     // Developer options hidden until enabled (9.6),

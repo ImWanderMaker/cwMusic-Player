@@ -789,4 +789,14 @@
     <string name="downloads_search_short">검색</string>
     <string name="player_extras_open">추가 재생 버튼 펼치기</string>
     <string name="player_extras_close">추가 재생 버튼 접기</string>
+    <string name="home_smart_mix">스마트 재생</string>
+    <string name="home_stat_tracks">곡</string>
+    <string name="home_stat_albums">앨범</string>
+    <string name="home_stat_artists">아티스트</string>
+    <string name="home_stat_folders">폴더</string>
+    <string name="home_stat_size">전체 크기</string>
+    <string name="home_stat_duration">총 재생 시간</string>
+    <string name="home_stat_hours">%1$d시간</string>
+    <string name="home_stat_minutes">%1$d분</string>
+    <string name="home_last_sync">마지막 동기화 기준</string>
 </resources>

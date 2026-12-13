@@ -787,4 +787,14 @@
     <string name="downloads_search_short">Search</string>
     <string name="player_extras_open">Expand playback controls</string>
     <string name="player_extras_close">Collapse playback controls</string>
+    <string name="home_smart_mix">Smart play</string>
+    <string name="home_stat_tracks">Tracks</string>
+    <string name="home_stat_albums">Albums</string>
+    <string name="home_stat_artists">Artists</string>
+    <string name="home_stat_folders">Folders</string>
+    <string name="home_stat_size">Total size</string>
+    <string name="home_stat_duration">Duration</string>
+    <string name="home_stat_hours">%1$d h</string>
+    <string name="home_stat_minutes">%1$d min</string>
+    <string name="home_last_sync">Last synced library</string>
 </resources>

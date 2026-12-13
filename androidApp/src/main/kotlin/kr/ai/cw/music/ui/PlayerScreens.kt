@@ -732,12 +732,12 @@ private fun DownloadStateButton(
         when {
             isDownloaded -> Box(
                 modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
+                    .size(26.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(38))
                     .background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center,
             ) {
-                Glyph(Mark.Download, color = MaterialTheme.colorScheme.onPrimary, size = 18.dp)
+                Glyph(Mark.SavedArrow, color = MaterialTheme.colorScheme.onPrimary, size = 22.dp)
             }
             state is DownloadState.Downloading -> {
                 val fraction = state.fraction
@@ -1247,7 +1247,7 @@ fun QueueScreen(
     }
     // Shared drag-reorder state (see ReorderDragState).
     val dragState = remember { ReorderDragState() }
-    var dragRowHeightPx by remember { mutableFloatStateOf(180f) }
+
     var listRootY by remember { mutableFloatStateOf(0f) }
     var listHeightPx by remember { mutableFloatStateOf(0f) }
     val queueListState = rememberLazyListState()
@@ -1366,30 +1366,8 @@ fun QueueScreen(
             val currentCount by rememberUpdatedState(
                 playback.queue.size,
             )
-            val currentRowHeight by rememberUpdatedState(
-                dragRowHeightPx,
-            )
-            LaunchedEffect(
-                dragState.autoScrollDir,
-                dragState.isDragging,
-            ) {
-                val dir = dragState.autoScrollDir
-                if (dir == 0 || !dragState.isDragging) {
-                    return@LaunchedEffect
-                }
-                while (true) {
-                    delay(16)
-                    val consumed =
-                        queueListState.scrollBy(dir * 24f)
-                    if (consumed == 0f) break
-                    dragState.onAutoScrollConsumed(
-                        consumed,
-                        currentCount,
-                        currentRowHeight,
-                        currentMove,
-                    )
-                    if (dragState.autoScrollDir == 0) break
-                }
+            LaunchedEffect(dragState.autoScrollDir, dragState.isDragging) {
+                dragState.scrollAtEdge(queueListState, { currentCount }) { from, to -> currentMove(from, to) }
             }
             LazyColumn(
                 state = queueListState,
@@ -1447,22 +1425,11 @@ fun QueueScreen(
                                 },
                             )
                             .fillMaxWidth()
-                            .onSizeChanged { size ->
-                                if (size.height > 0) {
-                                    dragRowHeightPx =
-                                        size.height.toFloat()
-                                }
-                            }
-                            .dragLifted(isDraggedRow)
                             .graphicsLayer {
                                 translationX = swipeOffset
-                                translationY =
-                                    if (isDraggedRow) {
-                                        dragState.residualPx
-                                    } else {
-                                        0f
-                                    }
+                                translationY = if (isDraggedRow) dragState.residualPx else 0f
                             }
+                            .dragLifted(isDraggedRow)
                             .then(
                                 if (selectionMode) {
                                     Modifier
@@ -1557,7 +1524,7 @@ fun QueueScreen(
                             lifted = isDraggedRow,
                             onPressedChange = { pressed ->
                                 if (pressed) {
-                                    dragState.start(index)
+                                    dragState.start(index, queueListState)
                                 } else if (!dragState.hasMoved) {
                                     dragState.end()
                                 }
@@ -1569,7 +1536,7 @@ fun QueueScreen(
                                         pointerRootY - listRootY,
                                     listHeightPx = listHeightPx,
                                     itemCount = playback.queue.size,
-                                    rowHeightPx = dragRowHeightPx,
+                                    list = queueListState,
                                     move = moveDragged,
                                 )
                             },

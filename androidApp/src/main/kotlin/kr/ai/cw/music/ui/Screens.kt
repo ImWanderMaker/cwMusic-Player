@@ -141,6 +141,10 @@ class ContinueListening(
 @Composable
 fun HomeScreen(
     session: Session,
+    libraryStore: LibrarySyncStore,
+    syncVersion: Long,
+    activeTrack: Track?,
+    onSmartPlay: (List<Track>, Int) -> Unit,
     sections: List<HomeSectionConfig> = defaultHomeSections(),
     continueListening: ContinueListening? = null,
     onAlbumClick: (Album) -> Unit,
@@ -269,152 +273,141 @@ fun HomeScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        continueListening?.let { card -> ContinueListeningCard(card) }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(modifier = Modifier.weight(1f))
-            TextButton(onClick = { reload++ }) {
-                Text(stringResource(R.string.common_refresh))
+    val snapshot = rememberHomeSnapshot(session, libraryStore, syncVersion, reload)
+    val mix = rememberSmartMix(session, snapshot, activeTrack, reload)
+    val current = state
+    val data = if (current is LoadState.Ready) current.value else emptyMap()
+    val sectionTitles = visibleSections.associateWith {
+        stringResource(it.titleRes)
+    }
+    LazyColumn(
+        state = homeListState,
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(pullConnection),
+    ) {
+        item(key = "smart-play") {
+            SmartPlayShelf(session, mix, { reload++ }, onSmartPlay)
+        }
+        if (continueListening != null) {
+            item(key = "resume") { ContinueListeningCard(continueListening) }
+        }
+        if (current is LoadState.Failed) {
+            item { Text(current.message, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        } else if (current is LoadState.Loading) {
+            item { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        }
+        if (pullDistance > 24f) {
+            item(key = "home-pull") {
+                Text(
+                    text = stringResource(
+                        R.string.home_pull_refresh,
+                    ),
+                    style = MaterialTheme
+                        .typography.labelMedium,
+                    color = MaterialTheme
+                        .colorScheme.primary,
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp,
+                        vertical = 8.dp,
+                    ),
+                )
             }
         }
-        Box(modifier = Modifier.weight(1f)) {
-            when (val current = state) {
-                is LoadState.Loading -> LoadingBox()
-                is LoadState.Failed -> MessageBox(current.message)
-                is LoadState.Ready -> {
-                    val data = current.value
-                    if (visibleSections.isEmpty() &&
-                        playlists.isEmpty() && genres.isEmpty()
-                    ) {
-                        MessageBox(stringResource(R.string.home_no_sections))
-                    } else {
-                        val sectionTitles = visibleSections.associateWith {
-                            stringResource(it.titleRes)
+        visibleSections.forEach { section ->
+            homeSection(
+                session = session,
+                featured = section == visibleSections.first(),
+                title = sectionTitles.getValue(section),
+                albums = data[section].orEmpty(),
+                onAlbumClick = onAlbumClick,
+                onViewAll = {
+                    viewAllSection = section
+                },
+            )
+        }
+        if (playlists.isNotEmpty()) {
+            item(key = "home-playlists-title") {
+                SectionTitle(
+                    stringResource(
+                        R.string.home_my_playlists,
+                    ),
+                )
+            }
+            items(playlists, key = { "pl-" + it.id }) {
+                playlist ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onPlaylistClick(playlist)
                         }
-                        LazyColumn(
-                            state = homeListState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .nestedScroll(pullConnection),
-                        ) {
-                            if (pullDistance > 24f) {
-                                item(key = "home-pull") {
-                                    Text(
-                                        text = stringResource(
-                                            R.string.home_pull_refresh,
-                                        ),
-                                        style = MaterialTheme
-                                            .typography.labelMedium,
-                                        color = MaterialTheme
-                                            .colorScheme.primary,
-                                        modifier = Modifier.padding(
-                                            horizontal = 16.dp,
-                                            vertical = 8.dp,
-                                        ),
-                                    )
-                                }
-                            }
-                            visibleSections.forEach { section ->
-                                homeSection(
-                                    session = session,
-                                    featured = section == visibleSections.first(),
-                                    title = sectionTitles.getValue(section),
-                                    albums = data[section].orEmpty(),
-                                    onAlbumClick = onAlbumClick,
-                                    onViewAll = {
-                                        viewAllSection = section
-                                    },
-                                )
-                            }
-                            if (playlists.isNotEmpty()) {
-                                item(key = "home-playlists-title") {
-                                    SectionTitle(
-                                        stringResource(
-                                            R.string.home_my_playlists,
-                                        ),
-                                    )
-                                }
-                                items(playlists, key = { "pl-" + it.id }) {
-                                    playlist ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                onPlaylistClick(playlist)
-                                            }
-                                            .padding(
-                                                horizontal = 16.dp,
-                                                vertical = 8.dp,
-                                            ),
-                                        verticalAlignment =
-                                            Alignment.CenterVertically,
-                                    ) {
-                                        CoverImage(
-                                            coverUrl = session.coverUrl(
-                                                playlist.coverArtId,
-                                            ),
-                                            label = playlist.name,
-                                        )
-                                        Column(
-                                            modifier = Modifier
-                                                .padding(start = 12.dp),
-                                        ) {
-                                            Text(
-                                                text = playlist.name,
-                                                style = MaterialTheme
-                                                    .typography.titleSmall,
-                                                maxLines = 1,
-                                                overflow =
-                                                    TextOverflow.Ellipsis,
-                                            )
-                                            playlist.songCount?.let { count ->
-                                                Text(
-                                                    text = stringResource(
-                                                        R.string
-                                                            .common_song_count,
-                                                        count,
-                                                    ),
-                                                    style = MaterialTheme
-                                                        .typography.bodySmall,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if (genres.isNotEmpty()) {
-                                item(key = "home-genres-title") {
-                                    SectionTitle(
-                                        stringResource(R.string.home_genres),
-                                    )
-                                }
-                                item(key = "home-genres") {
-                                    Row(
-                                        modifier = Modifier
-                                            .horizontalScroll(
-                                                rememberScrollState(),
-                                            )
-                                            .padding(horizontal = 16.dp),
-                                    ) {
-                                        genres.forEach { genre ->
-                                            TextButton(
-                                                onClick = {
-                                                    onGenreClick(genre.name)
-                                                },
-                                            ) { Text(genre.name) }
-                                        }
-                                    }
-                                }
-                            }
+                        .padding(
+                            horizontal = 16.dp,
+                            vertical = 8.dp,
+                        ),
+                    verticalAlignment =
+                        Alignment.CenterVertically,
+                ) {
+                    CoverImage(
+                        coverUrl = session.coverUrl(
+                            playlist.coverArtId,
+                        ),
+                        label = playlist.name,
+                    )
+                    Column(
+                        modifier = Modifier
+                            .padding(start = 12.dp),
+                    ) {
+                        Text(
+                            text = playlist.name,
+                            style = MaterialTheme
+                                .typography.titleSmall,
+                            maxLines = 1,
+                            overflow =
+                                TextOverflow.Ellipsis,
+                        )
+                        playlist.songCount?.let { count ->
+                            Text(
+                                text = stringResource(
+                                    R.string
+                                        .common_song_count,
+                                    count,
+                                ),
+                                style = MaterialTheme
+                                    .typography.bodySmall,
+                            )
                         }
                     }
                 }
             }
+        }
+        if (genres.isNotEmpty()) {
+            item(key = "home-genres-title") {
+                SectionTitle(
+                    stringResource(R.string.home_genres),
+                )
+            }
+            item(key = "home-genres") {
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(
+                            rememberScrollState(),
+                        )
+                        .padding(horizontal = 16.dp),
+                ) {
+                    genres.forEach { genre ->
+                        TextButton(
+                            onClick = {
+                                onGenreClick(genre.name)
+                            },
+                        ) { Text(genre.name) }
+                    }
+                }
+            }
+        }
+        if (snapshot != null) {
+            item(key = "server-statistics") { LibraryCards(snapshot) }
         }
     }
 }
@@ -1766,32 +1759,9 @@ fun SearchScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = state.query,
-            onValueChange = { state.query = it },
-            label = { Text(stringResource(R.string.search_label)) },
-            leadingIcon = { Glyph(Mark.Search) },
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-            placeholder = {
-                Text(stringResource(R.string.search_placeholder))
-            },
-            singleLine = true,
-            trailingIcon = if (state.query.isNotEmpty()) {
-                {
-                    val clearLabel =
-                        stringResource(R.string.a11y_search_clear)
-                    TextButton(
-                        onClick = { state.query = "" },
-                    ) { Text("✕") }
-                }
-            } else {
-                null
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .focusRequester(focusRequester),
-        )
+        MusicSearchField(state.query, { state.query = it }, R.string.search_label,
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .focusRequester(focusRequester), hint = R.string.search_placeholder)
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())

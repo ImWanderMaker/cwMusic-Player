@@ -116,6 +116,7 @@ data class Track(
     val composer: String? = null,
     val created: String? = null,
     val played: String? = null,
+    val libraryPath: String? = null,
 )
 
 /** ReplayGain mode (spec section 3.1): automatic is the default. */

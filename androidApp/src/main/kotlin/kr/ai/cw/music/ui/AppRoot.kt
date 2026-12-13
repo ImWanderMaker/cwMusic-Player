@@ -2699,6 +2699,10 @@ private fun AppContent(
                     )
                     tab == Tab.HOME -> HomeScreen(
                         session = session,
+                        syncVersion = libraryStatus.lastSyncMs,
+                        libraryStore = librarySyncStore,
+                        activeTrack = playback.currentTrack,
+                        onSmartPlay = ::playTracks,
                         sections = homeSections,
                         continueListening = playback.currentTrack
                             ?.takeIf {

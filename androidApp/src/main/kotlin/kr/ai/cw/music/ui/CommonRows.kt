@@ -1,5 +1,9 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.withFrameNanos
+
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
 
@@ -59,7 +63,6 @@ import coil3.request.ImageRequest
 import kr.ai.cw.music.shared.model.Album
 import kr.ai.cw.music.shared.model.Artist
 import kr.ai.cw.music.shared.model.Track
-import kotlin.math.roundToInt
 
 
 /**
@@ -109,28 +112,8 @@ fun Modifier.dragLifted(lifted: Boolean): Modifier {
 }
 
 
-/**
- * Shared drag-reorder state for playlist and queue.
- *
- * Model: total offset = finger travel + auto-scroll
- * compensation, measured from the index where the drag
- * started. The dragged row is placed at the nearest whole
- * row (list order is swapped to match) and [residualPx]
- * carries the sub-row remainder as a translation, so the
- * row follows the finger continuously. Callers must apply
- * animateItem() only to non-dragged rows: animating the
- * dragged row's placement fights the residual translation
- * and makes its content swim.
- *
- * Anti-windup: the total is clamped to the reachable range
- * and any excess is folded back into the compensation, so
- * pushing past the first/last row (or auto-scrolling into
- * the boundary) never accumulates hidden offset that would
- * pin the row on the next drag. Auto-scroll only runs
- * while the finger is at an edge, moving toward that edge,
- * and the row can still move further that way; grabbing a
- * row near the top and dragging down therefore never
- * scrolls the list under a stationary row.
+/** Track pointer deltas in list pixels. Both lists have a single leading hint.
+ * Use the crossed neighbour's measured height, not the last composed row.
  */
 class ReorderDragState {
     var draggingIndex by mutableStateOf<Int?>(null)
@@ -139,115 +122,95 @@ class ReorderDragState {
         private set
     var autoScrollDir by mutableIntStateOf(0)
         private set
-
-    private var startIndex: Int? = null
-    private var scrollCompensation = 0f
+    private var speed = 0f
     private var lastFingerTotal = 0f
-    private var lastDelta = 0f
+    private var heldSize = 0f
+    private var moved = false
+    val isDragging get() = draggingIndex != null
+    val hasMoved get() = moved
 
-    val isDragging: Boolean get() = draggingIndex != null
-    val hasMoved: Boolean
-        get() = lastFingerTotal != 0f || scrollCompensation != 0f
-
-    /** Full reset, then begin dragging [index]. */
-    fun start(index: Int) {
+    fun start(index: Int, list: LazyListState) {
         end()
+        heldSize = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index + 1 }
+            ?.size?.toFloat() ?: return
         draggingIndex = index
-        startIndex = index
     }
 
-    /** Clear every piece of drag state. */
     fun end() {
         draggingIndex = null
-        startIndex = null
         residualPx = 0f
-        autoScrollDir = 0
-        scrollCompensation = 0f
         lastFingerTotal = 0f
-        lastDelta = 0f
+        moved = false
+        speed = 0f
+        autoScrollDir = 0
     }
 
     fun onDrag(
-        fingerTotal: Float,
-        pointerRelativeY: Float,
-        listHeightPx: Float,
-        itemCount: Int,
-        rowHeightPx: Float,
-        move: (from: Int, to: Int) -> Unit,
+        fingerTotal: Float, pointerRelativeY: Float, listHeightPx: Float,
+        itemCount: Int, list: LazyListState, move: (Int, Int) -> Unit,
     ) {
         if (!isDragging) return
-        lastDelta = fingerTotal - lastFingerTotal
+        val dy = fingerTotal - lastFingerTotal
         lastFingerTotal = fingerTotal
-        apply(itemCount, rowHeightPx, move)
-        updateAutoScroll(pointerRelativeY, listHeightPx, itemCount)
+        if (dy != 0f) moved = true
+        applyDelta(dy, itemCount, list, move)
+        val current = draggingIndex ?: return
+        val edge = minOf(heldSize * .85f, listHeightPx * .24f)
+        if (edge <= 0f) return
+        val proximity = when {
+            pointerRelativeY < edge && current > 0 && dy <= 0f ->
+                (pointerRelativeY - edge) / edge
+            pointerRelativeY > listHeightPx - edge && current < itemCount - 1 && dy >= 0f ->
+                (pointerRelativeY - listHeightPx + edge) / edge
+            else -> 0f
+        }.coerceIn(-1f, 1f)
+        speed = proximity * kotlin.math.abs(proximity) * heldSize * 8f
+        autoScrollDir = if (speed == 0f) 0 else speed.compareTo(0f)
     }
 
-    fun onAutoScrollConsumed(
-        consumed: Float,
-        itemCount: Int,
-        rowHeightPx: Float,
-        move: (from: Int, to: Int) -> Unit,
+    private fun applyDelta(
+        dy: Float, count: Int, list: LazyListState, move: (Int, Int) -> Unit,
     ) {
-        if (!isDragging || consumed == 0f) return
-        scrollCompensation += consumed
-        apply(itemCount, rowHeightPx, move)
-        val current = draggingIndex ?: return
-        if ((autoScrollDir < 0 && current <= 0) ||
-            (autoScrollDir > 0 && current >= itemCount - 1)
-        ) {
-            autoScrollDir = 0
+        val from = draggingIndex ?: return
+        if (from !in 0 until count || heldSize <= 0f) return
+        var offset = residualPx + dy
+        val dir = if (offset > 0f) 1 else -1
+        var target = from
+        val rows = list.layoutInfo.visibleItemsInfo
+        while (target + dir in 0 until count) {
+            val next = rows.firstOrNull { it.index == target + dir + 1 } ?: break
+            if (!crossedRow(offset, next.size)) break
+            offset -= dir * next.size
+            target += dir
         }
-    }
-
-    private fun apply(
-        itemCount: Int,
-        rowHeightPx: Float,
-        move: (from: Int, to: Int) -> Unit,
-    ) {
-        val start = startIndex ?: return
-        val current = draggingIndex ?: return
-        if (itemCount <= 0 || rowHeightPx <= 0f) return
-        val minTotal = -start * rowHeightPx
-        val maxTotal = (itemCount - 1 - start) * rowHeightPx
-        val raw = lastFingerTotal + scrollCompensation
-        val total = raw.coerceIn(
-            minTotal - rowHeightPx * 0.45f,
-            maxTotal + rowHeightPx * 0.45f,
-        )
-        if (total != raw) {
-            // Fold the clamped excess back so reversing
-            // direction responds immediately.
-            scrollCompensation += total - raw
-        }
-        val target = (start + (total / rowHeightPx).roundToInt())
-            .coerceIn(0, itemCount - 1)
-        if (target != current) {
-            move(current, target)
+        if (target != from) {
+            move(from, target)
             draggingIndex = target
         }
-        residualPx = total - (target - start) * rowHeightPx
+        if (target == 0) offset = offset.coerceAtLeast(-heldSize * .25f)
+        if (target == count - 1) offset = offset.coerceAtMost(heldSize * .25f)
+        residualPx = offset
     }
 
-    private fun updateAutoScroll(
-        pointerRelativeY: Float,
-        listHeightPx: Float,
-        itemCount: Int,
-    ) {
-        val current = draggingIndex ?: run {
-            autoScrollDir = 0
-            return
-        }
-        val edgePx = 96f
-        autoScrollDir = when {
-            pointerRelativeY < edgePx &&
-                current > 0 && lastDelta <= 0f -> -1
-            listHeightPx > 0f &&
-                pointerRelativeY > listHeightPx - edgePx &&
-                current < itemCount - 1 && lastDelta >= 0f -> 1
-            else -> 0
+    suspend fun scrollAtEdge(list: LazyListState, count: () -> Int, move: (Int, Int) -> Unit) {
+        if (!isDragging || autoScrollDir == 0) return
+        var last = withFrameNanos { it }
+        while (isDragging && autoScrollDir != 0) {
+            val now = withFrameNanos { it }
+            val seconds = ((now - last) / 1_000_000_000f).coerceAtMost(.04f)
+            last = now
+            val index = draggingIndex ?: break
+            if (index + autoScrollDir !in 0 until count()) break
+            val distance = list.scrollBy(speed * seconds)
+            if (distance == 0f) break
+            applyDelta(distance, count(), list, move)
         }
     }
 }
+
+// A small dead band prevents the same two rows swapping repeatedly near the midpoint.
+internal fun crossedRow(distance: Float, neighbourHeight: Int): Boolean =
+    neighbourHeight > 0 && kotlin.math.abs(distance) >= neighbourHeight * .56f
 
 /**
  * Reports handle press/release immediately (before the drag
@@ -913,9 +876,9 @@ fun TrackRow(
             Box(Modifier.then(if (action != null) Modifier.clickable(onClick = action) else Modifier)
                 .size(if (action != null) 48.dp else 26.dp), contentAlignment = Alignment.Center) {
                 if (saved) {
-                    Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                    Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(38)),
                         contentAlignment = Alignment.Center) {
-                        Glyph(Mark.Download, label, MaterialTheme.colorScheme.onPrimary, 16.dp)
+                        Glyph(Mark.SavedArrow, label, MaterialTheme.colorScheme.onPrimary, 20.dp)
                     }
                 } else Glyph(Mark.Download, label, size = 20.dp)
             }
