@@ -6,36 +6,42 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import kr.ai.cw.music.data.AccentPreset
+import kr.ai.cw.music.data.ThemeMode
 
-// Spec UI-01/UI-17: black/white themes with orange as the default accent.
-// User-selectable accent colors arrive in a later phase.
-private val AccentOrange = Color(0xFFFF7A00)
-
-private val DarkColors = darkColorScheme(
-    primary = AccentOrange,
-    onPrimary = Color.White,
-    background = Color.Black,
-    onBackground = Color.White,
-    surface = Color(0xFF121212),
-    onSurface = Color.White,
-)
-
-private val LightColors = lightColorScheme(
-    primary = AccentOrange,
-    onPrimary = Color.White,
-    background = Color.White,
-    onBackground = Color.Black,
-    surface = Color.White,
-    onSurface = Color.Black,
-)
-
+// Spec UI-01/UI-17: black/white themes (or follow system) with an
+// accent (point) color, orange by default. The accent applies to
+// primary/highlight elements; semantic colors stay unchanged.
 @Composable
 fun CwMusicTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    accentPreset: AccentPreset = AccentPreset.ORANGE,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        content = content,
-    )
+    val darkTheme = when (themeMode) {
+        ThemeMode.BLACK -> true
+        ThemeMode.WHITE -> false
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+    val accent = Color(accentPreset.argb)
+    val colors = if (darkTheme) {
+        darkColorScheme(
+            primary = accent,
+            onPrimary = Color.White,
+            background = Color.Black,
+            onBackground = Color.White,
+            surface = Color(0xFF121212),
+            onSurface = Color.White,
+        )
+    } else {
+        lightColorScheme(
+            primary = accent,
+            onPrimary = Color.White,
+            background = Color.White,
+            onBackground = Color.Black,
+            surface = Color.White,
+            onSurface = Color.Black,
+        )
+    }
+    MaterialTheme(colorScheme = colors, content = content)
 }

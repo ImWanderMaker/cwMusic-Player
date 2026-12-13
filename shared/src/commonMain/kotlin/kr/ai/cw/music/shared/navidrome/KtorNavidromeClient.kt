@@ -21,6 +21,8 @@ import kr.ai.cw.music.shared.model.AlbumListType
 import kr.ai.cw.music.shared.model.Artist
 import kr.ai.cw.music.shared.model.ArtistDetail
 import kr.ai.cw.music.shared.model.Credentials
+import kr.ai.cw.music.shared.model.LyricLine
+import kr.ai.cw.music.shared.model.Lyrics
 import kr.ai.cw.music.shared.model.MusicServer
 import kr.ai.cw.music.shared.model.Playlist
 import kr.ai.cw.music.shared.model.PlaylistDetail
@@ -388,6 +390,68 @@ internal fun parseOkResponse(body: String): NavidromeResult<Unit> =
         is NavidromeResult.Success -> NavidromeResult.Success(Unit)
     }
 
+
+/**
+ * Parses OpenSubsonic `getLyricsBySongId` (spec 9.9):
+ * `lyricsList.structuredLyrics[].line[]` with `start` (ms) and
+ * `value`. Prefers a synced entry; returns Success(null) when the
+ * server has no structured lyrics for the song.
+ */
+internal fun parseStructuredLyricsResponse(body: String): NavidromeResult<Lyrics?> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> {
+            val entries = envelope.value["lyricsList"]?.jsonObject
+                ?.array("structuredLyrics")?.objects() ?: emptyList()
+            val chosen = entries.firstOrNull { it.bool("synced") == true }
+                ?: entries.firstOrNull()
+            if (chosen == null) {
+                NavidromeResult.Success(null)
+            } else {
+                val synced = chosen.bool("synced") ?: false
+                val lines = chosen.array("line")?.objects()?.map { line ->
+                    LyricLine(
+                        startMs = if (synced) line.long("start") else null,
+                        text = line.str("value") ?: "",
+                    )
+                } ?: emptyList()
+                if (lines.isEmpty()) {
+                    NavidromeResult.Success(null)
+                } else {
+                    NavidromeResult.Success(
+                        Lyrics(
+                            lines = lines,
+                            synced = synced,
+                            language = chosen.str("lang"),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+/**
+ * Parses classic Subsonic `getLyrics` plain text
+ * (`lyrics.value`), one [LyricLine] per text line.
+ */
+internal fun parsePlainLyricsResponse(body: String): NavidromeResult<Lyrics?> =
+    when (val envelope = parseEnvelope(body)) {
+        is NavidromeResult.Failure -> envelope
+        is NavidromeResult.Success -> {
+            val text = envelope.value["lyrics"]?.jsonObject?.str("value")
+            if (text.isNullOrBlank()) {
+                NavidromeResult.Success(null)
+            } else {
+                NavidromeResult.Success(
+                    Lyrics(
+                        lines = text.lines().map { LyricLine(null, it) },
+                        synced = false,
+                    ),
+                )
+            }
+        }
+    }
+
 class KtorNavidromeClient(
     private val httpClient: HttpClient,
 ) : NavidromeClient {
@@ -576,6 +640,47 @@ class KtorNavidromeClient(
     ): NavidromeResult<Unit> = call(
         server, credentials, "deletePlaylist",
         extra = mapOf("id" to playlistId),
+        parse = ::parseOkResponse,
+    )
+
+
+    override suspend fun getLyrics(
+        server: MusicServer,
+        credentials: Credentials,
+        track: Track,
+    ): NavidromeResult<Lyrics?> {
+        val structured = call(
+            server, credentials, "getLyricsBySongId",
+            extra = mapOf("id" to track.id),
+            parse = ::parseStructuredLyricsResponse,
+        )
+        if (structured is NavidromeResult.Success && structured.value != null) {
+            return structured
+        }
+        // Fallback: classic artist/title lookup (plain text). Also
+        // covers servers without the OpenSubsonic endpoint.
+        val artist = track.artist
+        if (artist.isNullOrBlank()) return NavidromeResult.Success(null)
+        return call(
+            server, credentials, "getLyrics",
+            extra = mapOf("artist" to artist, "title" to track.title),
+            parse = ::parsePlainLyricsResponse,
+        )
+    }
+
+    override suspend fun scrobble(
+        server: MusicServer,
+        credentials: Credentials,
+        trackId: String,
+        submission: Boolean,
+        timeMs: Long,
+    ): NavidromeResult<Unit> = call(
+        server, credentials, "scrobble",
+        extra = mapOf(
+            "id" to trackId,
+            "time" to timeMs.toString(),
+            "submission" to submission.toString(),
+        ),
         parse = ::parseOkResponse,
     )
 

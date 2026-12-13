@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,6 +34,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kr.ai.cw.music.data.AccountStore
+import kr.ai.cw.music.data.AccentPreset
+import kr.ai.cw.music.data.PendingScrobble
+import kr.ai.cw.music.data.ThemeMode
 import kr.ai.cw.music.data.DownloadManager
 import kr.ai.cw.music.data.SavedAccount
 import kr.ai.cw.music.data.SettingsStore
@@ -41,6 +45,7 @@ import kr.ai.cw.music.shared.model.Album
 import kr.ai.cw.music.shared.model.Artist
 import kr.ai.cw.music.shared.model.Playlist
 import kr.ai.cw.music.shared.model.Track
+import kr.ai.cw.music.shared.navidrome.NavidromeResult
 import kr.ai.cw.music.shared.navidrome.createNavidromeClient
 
 /** Bottom tabs in fixed spec order (UI-02). */
@@ -68,8 +73,41 @@ private sealed interface Detail {
 @Composable
 fun AppRoot() {
     val context = LocalContext.current
-    val accountStore = remember { AccountStore(context) }
     val settingsStore = remember { SettingsStore(context) }
+    var themeMode by remember { mutableStateOf(settingsStore.themeMode) }
+    var accentPreset by remember { mutableStateOf(settingsStore.accentPreset) }
+    CwMusicTheme(themeMode = themeMode, accentPreset = accentPreset) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            AppContent(
+                settingsStore = settingsStore,
+                themeMode = themeMode,
+                onThemeModeChange = { mode ->
+                    themeMode = mode
+                    settingsStore.themeMode = mode
+                },
+                accentPreset = accentPreset,
+                onAccentPresetChange = { preset ->
+                    accentPreset = preset
+                    settingsStore.accentPreset = preset
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppContent(
+    settingsStore: SettingsStore,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    accentPreset: AccentPreset,
+    onAccentPresetChange: (AccentPreset) -> Unit,
+) {
+    val context = LocalContext.current
+    val accountStore = remember { AccountStore(context) }
     val downloadManager = remember { DownloadManager(context) }
     val client = remember { createNavidromeClient() }
     val playback = remember { PlaybackController(context) }
@@ -80,7 +118,13 @@ fun AppRoot() {
         }
     }
 
+    var accounts by remember { mutableStateOf(accountStore.loadAll()) }
     var account by remember { mutableStateOf<SavedAccount?>(accountStore.load()) }
+    var addingAccount by remember { mutableStateOf(false) }
+    var showAccountPanel by remember { mutableStateOf(false) }
+    var streamQualityKbps by remember {
+        mutableStateOf(settingsStore.streamQualityKbps)
+    }
     var tab by remember { mutableStateOf(Tab.HOME) }
     var detailStack by remember { mutableStateOf<List<Detail>>(emptyList()) }
     var showPlayer by remember { mutableStateOf(false) }
@@ -105,18 +149,34 @@ fun AppRoot() {
         }
     }
 
+    fun enterAccount(saved: SavedAccount) {
+        // Switching accounts stops local playback and shows only the
+        // new active account's library (spec section 2).
+        playback.stop()
+        account = saved
+        accounts = accountStore.loadAll()
+        tab = Tab.HOME
+        detailStack = emptyList()
+        showPlayer = false
+        showQueue = false
+        showSettings = false
+        showAccountPanel = false
+        addingAccount = false
+    }
+
     val currentAccount = account
-    if (currentAccount == null) {
+    if (currentAccount == null || addingAccount) {
         LoginScreen(
             client = client,
             onLoginSuccess = { server, credentials ->
                 val saved = SavedAccount(server = server, credentials = credentials)
                 accountStore.save(saved)
-                account = saved
-                tab = Tab.HOME
-                detailStack = emptyList()
-                showPlayer = false
-                showQueue = false
+                enterAccount(saved)
+            },
+            onCancel = if (currentAccount != null) {
+                { addingAccount = false }
+            } else {
+                null
             },
         )
         return
@@ -134,7 +194,13 @@ fun AppRoot() {
     // never falls back to the network (spec 4.3).
     fun streamUrl(track: Track): String =
         downloadManager.localUri(session.server, track.id)
-            ?: client.streamUrl(session.server, session.credentials, track.id)
+            ?: client.streamUrl(
+                session.server,
+                session.credentials,
+                track.id,
+                // Selected streaming quality (spec 3.1); 0 = original.
+                maxBitRateKbps = streamQualityKbps.takeIf { it > 0 },
+            )
 
     fun coverUrl(track: Track): String? =
         if (offlineMode) null else session.coverUrl(track.coverArtId)
@@ -228,6 +294,90 @@ fun AppRoot() {
         )
     }
 
+
+    // Playback reporting (spec section 7): now-playing on track
+    // start, counted play at min(50%, 4 min). This device is the
+    // output device (Connect remote mode does not exist yet), so
+    // reporting here is correct; offline reports are queued and
+    // flushed when back online (spec 4.3).
+    val playingTrack = playback.currentTrack
+    LaunchedEffect(playingTrack?.id, currentAccount.id, offlineMode) {
+        val track = playingTrack ?: return@LaunchedEffect
+        if (!offlineMode) {
+            val pending = settingsStore.pendingScrobbles()
+                .filter { it.accountId == currentAccount.id }
+            if (pending.isNotEmpty()) {
+                val sent = mutableListOf<PendingScrobble>()
+                pending.forEach { item ->
+                    val result = client.scrobble(
+                        session.server, session.credentials,
+                        item.trackId, submission = true, timeMs = item.timeMs,
+                    )
+                    if (result is NavidromeResult.Success) sent += item
+                }
+                settingsStore.removePendingScrobbles(sent)
+            }
+            client.scrobble(
+                session.server, session.credentials, track.id,
+                submission = false, timeMs = System.currentTimeMillis(),
+            )
+        }
+        var reported = false
+        while (true) {
+            playback.refreshPosition()
+            val durationMs = playback.durationMs.takeIf { it > 0L }
+                ?: track.durationSeconds?.times(1000L)
+            if (durationMs != null && durationMs > 0L) {
+                val thresholdMs = minOf(durationMs / 2, 240_000L)
+                // Repeat-one / restart: count the next play again.
+                if (reported && playback.positionMs < thresholdMs / 2) {
+                    reported = false
+                }
+                if (!reported && playback.positionMs >= thresholdMs) {
+                    reported = true
+                    val item = PendingScrobble(
+                        accountId = currentAccount.id,
+                        trackId = track.id,
+                        timeMs = System.currentTimeMillis(),
+                    )
+                    if (offlineMode) {
+                        settingsStore.addPendingScrobble(item)
+                    } else {
+                        val result = client.scrobble(
+                            session.server, session.credentials,
+                            item.trackId, submission = true,
+                            timeMs = item.timeMs,
+                        )
+                        if (result is NavidromeResult.Failure) {
+                            settingsStore.addPendingScrobble(item)
+                        }
+                    }
+                }
+            }
+            delay(1000L)
+        }
+    }
+
+    if (showAccountPanel) {
+        AccountPanel(
+            accounts = accounts,
+            activeAccount = currentAccount,
+            onSwitchAccount = { target ->
+                accountStore.setActive(target.id)
+                enterAccount(target)
+            },
+            onAddAccount = {
+                showAccountPanel = false
+                addingAccount = true
+            },
+            onManageAccounts = {
+                showAccountPanel = false
+                showSettings = true
+            },
+            onDismiss = { showAccountPanel = false },
+        )
+    }
+
     BackHandler(
         enabled = showQueue || showPlayer || showSettings ||
             detailStack.isNotEmpty(),
@@ -255,19 +405,45 @@ fun AppRoot() {
 
     if (showSettings) {
         SettingsScreen(
-            session = session,
+            accounts = accounts,
+            activeAccount = currentAccount,
             offlineMode = offlineMode,
             onOfflineModeChange = { enabled ->
                 offlineMode = enabled
                 settingsStore.offlineMode = enabled
                 detailStack = emptyList()
             },
-            onLogout = {
-                playback.stop()
-                accountStore.clear()
-                account = null
+            themeMode = themeMode,
+            onThemeModeChange = onThemeModeChange,
+            accentPreset = accentPreset,
+            onAccentPresetChange = onAccentPresetChange,
+            streamQualityKbps = streamQualityKbps,
+            onStreamQualityChange = { kbps ->
+                streamQualityKbps = kbps
+                settingsStore.streamQualityKbps = kbps
+            },
+            onSwitchAccount = { target ->
+                accountStore.setActive(target.id)
+                enterAccount(target)
+            },
+            onAddAccount = {
                 showSettings = false
-                detailStack = emptyList()
+                addingAccount = true
+            },
+            onDeleteAccount = { target ->
+                val wasActive = target.id == currentAccount.id
+                val next = accountStore.delete(target.id)
+                accounts = accountStore.loadAll()
+                if (wasActive) {
+                    if (next != null) {
+                        enterAccount(next)
+                    } else {
+                        playback.stop()
+                        account = null
+                        showSettings = false
+                        detailStack = emptyList()
+                    }
+                }
             },
             onBack = { showSettings = false },
         )
@@ -303,7 +479,11 @@ fun AppRoot() {
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { showAccountPanel = true },
+                ) {
                     Text(
                         text = session.server.name,
                         style = MaterialTheme.typography.titleMedium,

@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,12 +45,14 @@ import kr.ai.cw.music.shared.navidrome.normalizeBaseUrl
  *
  * Validates credentials with a Subsonic `ping`; on success the caller
  * persists the account (Keystore-encrypted) and enters the library.
- * Multi-server/account management is a later phase.
+ * Also reused for adding another server/account (spec section 2);
+ * [onCancel] is shown only in that case.
  */
 @Composable
 fun LoginScreen(
     client: NavidromeClient,
     onLoginSuccess: (MusicServer, Credentials) -> Unit,
+    onCancel: (() -> Unit)? = null,
 ) {
     var kind by remember { mutableStateOf(ServerKind.CW_MUSIC) }
     var serverName by remember { mutableStateOf("") }
@@ -126,6 +129,10 @@ fun LoginScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
+        if (onCancel != null) {
+            TextButton(onClick = onCancel) { Text("← 취소") }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
         Text(text = "cwMusic Player", style = MaterialTheme.typography.headlineLarge)
         Spacer(modifier = Modifier.height(8.dp))
         Text(

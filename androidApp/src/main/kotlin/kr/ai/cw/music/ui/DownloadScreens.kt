@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -218,61 +217,5 @@ fun OfflineLibraryScreen(
                 }
             }
         }
-    }
-}
-
-/**
- * Minimal settings skeleton (spec 9.1, phase 4 subset): offline mode
- * toggle, account/logout, version. The 17 categories with search and
- * per-category reset are later phases.
- */
-@Composable
-fun SettingsScreen(
-    session: Session,
-    offlineMode: Boolean,
-    onOfflineModeChange: (Boolean) -> Unit,
-    onLogout: () -> Unit,
-    onBack: () -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack) { Text("← 뒤로") }
-            Text(text = "설정", style = MaterialTheme.typography.titleMedium)
-        }
-        SectionTitle("오프라인")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = "오프라인 모드", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    text = "서버 통신을 중단하고 다운로드한 곡만 표시·재생합니다. 재실행 후에도 유지됩니다.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Switch(checked = offlineMode, onCheckedChange = onOfflineModeChange)
-        }
-        SectionTitle("서버 및 계정")
-        Text(
-            text = "${session.server.name} · ${session.credentials.username}",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-        TextButton(
-            onClick = onLogout,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        ) { Text("로그아웃") }
-        SectionTitle("앱 정보")
-        Text(
-            text = "cwMusic Player 0.1.0",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
     }
 }

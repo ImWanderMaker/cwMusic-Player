@@ -331,7 +331,41 @@ class DownloadManager(context: Context) {
     }
 }
 
-/** Persisted manual offline mode (spec 4.3: survives relaunch). */
+/** App theme choice (spec UI-17): black, white, or follow system. */
+enum class ThemeMode { BLACK, WHITE, SYSTEM }
+
+/**
+ * Accent (point) color presets (spec UI-17). Orange is the default;
+ * [argb] is applied to primary/highlight elements only, semantic
+ * colors (error etc.) stay as they are.
+ */
+enum class AccentPreset(val label: String, val argb: Long) {
+    ORANGE("오렌지", 0xFFFF7A00),
+    RED("빨강", 0xFFE53935),
+    PINK("분홍", 0xFFD81B60),
+    PURPLE("보라", 0xFF8E24AA),
+    BLUE("파랑", 0xFF1E88E5),
+    TEAL("청록", 0xFF00897B),
+    GREEN("초록", 0xFF43A047),
+}
+
+/** One counted play waiting to be reported (spec 4.3/7). */
+data class PendingScrobble(
+    val accountId: String,
+    val trackId: String,
+    val timeMs: Long,
+)
+
+/**
+ * Persisted app settings (spec section 9): manual offline mode
+ * (4.3, survives relaunch), theme/accent (UI-17), streaming quality
+ * (3.1) and offline play reports waiting for the server (4.3/7).
+ *
+ * TODO(phase 6): Wi-Fi vs mobile quality split and roaming block
+ * (spec 3.1) need network-type detection; phase 5 applies the one
+ * selected quality to every stream. Custom accent color picking
+ * (UI-17) is also later; presets only for now.
+ */
 class SettingsStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -342,8 +376,91 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_OFFLINE, value).apply()
         }
 
+    var themeMode: ThemeMode
+        get() = try {
+            ThemeMode.valueOf(
+                prefs.getString(KEY_THEME, ThemeMode.SYSTEM.name)
+                    ?: ThemeMode.SYSTEM.name,
+            )
+        } catch (e: IllegalArgumentException) {
+            ThemeMode.SYSTEM
+        }
+        set(value) {
+            prefs.edit().putString(KEY_THEME, value.name).apply()
+        }
+
+    var accentPreset: AccentPreset
+        get() = try {
+            AccentPreset.valueOf(
+                prefs.getString(KEY_ACCENT, AccentPreset.ORANGE.name)
+                    ?: AccentPreset.ORANGE.name,
+            )
+        } catch (e: IllegalArgumentException) {
+            AccentPreset.ORANGE
+        }
+        set(value) {
+            prefs.edit().putString(KEY_ACCENT, value.name).apply()
+        }
+
+    /**
+     * Streaming quality cap in kbps (spec 3.1): 0 means original
+     * (`format=raw`), otherwise one of 320/256/192/128/96/64.
+     * Downloaded originals always play locally regardless.
+     */
+    var streamQualityKbps: Int
+        get() = prefs.getInt(KEY_QUALITY, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_QUALITY, value).apply()
+        }
+
+    fun pendingScrobbles(): List<PendingScrobble> {
+        val raw = prefs.getString(KEY_PENDING_SCROBBLES, null)
+            ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { i ->
+                val obj = array.optJSONObject(i) ?: return@mapNotNull null
+                val accountId = obj.optString("accountId")
+                val trackId = obj.optString("trackId")
+                if (accountId.isEmpty() || trackId.isEmpty()) {
+                    null
+                } else {
+                    PendingScrobble(accountId, trackId, obj.optLong("timeMs"))
+                }
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addPendingScrobble(scrobble: PendingScrobble) {
+        savePendingScrobbles(pendingScrobbles() + scrobble)
+    }
+
+    fun removePendingScrobbles(sent: List<PendingScrobble>) {
+        if (sent.isEmpty()) return
+        savePendingScrobbles(pendingScrobbles() - sent.toSet())
+    }
+
+    private fun savePendingScrobbles(list: List<PendingScrobble>) {
+        val array = JSONArray()
+        list.forEach { item ->
+            array.put(
+                JSONObject()
+                    .put("accountId", item.accountId)
+                    .put("trackId", item.trackId)
+                    .put("timeMs", item.timeMs),
+            )
+        }
+        prefs.edit().putString(KEY_PENDING_SCROBBLES, array.toString()).apply()
+    }
+
     private companion object {
         const val PREFS_NAME = "cw_music_settings"
         const val KEY_OFFLINE = "offline_mode"
+        const val KEY_THEME = "theme_mode"
+        const val KEY_ACCENT = "accent_preset"
+        const val KEY_QUALITY = "stream_quality_kbps"
+        const val KEY_PENDING_SCROBBLES = "pending_scrobbles"
     }
 }

@@ -6,6 +6,8 @@ import kr.ai.cw.music.shared.model.AlbumListType
 import kr.ai.cw.music.shared.model.Artist
 import kr.ai.cw.music.shared.model.ArtistDetail
 import kr.ai.cw.music.shared.model.Credentials
+import kr.ai.cw.music.shared.model.Lyrics
+import kr.ai.cw.music.shared.model.Track
 import kr.ai.cw.music.shared.model.MusicServer
 import kr.ai.cw.music.shared.model.Playlist
 import kr.ai.cw.music.shared.model.PlaylistDetail
@@ -153,6 +155,34 @@ interface NavidromeClient {
         coverArtId: String,
         sizePx: Int = 300,
     ): String
+
+    /**
+     * Lyrics for [track] (spec 9.9): OpenSubsonic
+     * `getLyricsBySongId` first (synced when available), then the
+     * classic `getLyrics` artist/title lookup as plain-text
+     * fallback. Success(null) means the server has no lyrics.
+     * External lyrics search is opt-in (spec 9.9) and excluded
+     * for now (TODO).
+     */
+    suspend fun getLyrics(
+        server: MusicServer,
+        credentials: Credentials,
+        track: Track,
+    ): NavidromeResult<Lyrics?>
+
+    /**
+     * Playback report (spec section 7, Player 8.2): `scrobble`
+     * with [submission] false for now-playing, true for a counted
+     * play. [timeMs] is Unix epoch milliseconds. Only the actual
+     * output device reports (spec 3.2/7).
+     */
+    suspend fun scrobble(
+        server: MusicServer,
+        credentials: Credentials,
+        trackId: String,
+        submission: Boolean,
+        timeMs: Long,
+    ): NavidromeResult<Unit>
 
     fun close()
 }

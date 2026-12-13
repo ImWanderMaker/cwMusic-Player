@@ -149,3 +149,20 @@ data class PlaylistDetail(
     val playlist: Playlist,
     val tracks: List<Track>,
 )
+
+/** One lyrics line; [startMs] is null for unsynced lyrics. */
+data class LyricLine(
+    val startMs: Long?,
+    val text: String,
+)
+
+/**
+ * Lyrics for one track (spec 9.9 / UI-02). [synced] lines carry
+ * start times for highlight/auto-scroll; unsynced lines are plain
+ * text. External lyrics search is opt-in and not included yet.
+ */
+data class Lyrics(
+    val lines: List<LyricLine>,
+    val synced: Boolean,
+    val language: String? = null,
+)

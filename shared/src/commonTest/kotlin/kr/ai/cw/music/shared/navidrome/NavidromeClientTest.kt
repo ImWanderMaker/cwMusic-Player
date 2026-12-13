@@ -213,4 +213,43 @@ class NavidromePlaylistTest {
         assertFalse(url.contains("secret-password"))
         assertFalse(url.contains("maxBitRate"))
     }
+
+    @Test
+    fun structuredLyricsPreferSynced() {
+        val body = """
+            {"subsonic-response":{"status":"ok","lyricsList":{
+              "structuredLyrics":[
+                {"lang":"ko","synced":false,"line":[{"value":"plain"}]},
+                {"lang":"ko","synced":true,"line":[
+                  {"start":0,"value":"first"},
+                  {"start":1500,"value":"second"}
+                ]}
+              ]}}}
+        """.trimIndent()
+        val lyrics = assertIs<NavidromeResult.Success<*>>(
+            parseStructuredLyricsResponse(body),
+        ).value as kr.ai.cw.music.shared.model.Lyrics
+        assertTrue(lyrics.synced)
+        assertEquals(listOf(0L, 1500L), lyrics.lines.map { it.startMs })
+        assertEquals("second", lyrics.lines[1].text)
+
+        val empty = """{"subsonic-response":{"status":"ok","lyricsList":{}}}"""
+        val none = assertIs<NavidromeResult.Success<*>>(
+            parseStructuredLyricsResponse(empty),
+        )
+        assertEquals(null, none.value)
+    }
+
+    @Test
+    fun plainLyricsSplitLines() {
+        val body = """
+            {"subsonic-response":{"status":"ok","lyrics":{
+              "artist":"A","title":"T","value":"line one\nline two"}}}
+        """.trimIndent()
+        val lyrics = assertIs<NavidromeResult.Success<*>>(
+            parsePlainLyricsResponse(body),
+        ).value as kr.ai.cw.music.shared.model.Lyrics
+        assertFalse(lyrics.synced)
+        assertEquals(listOf("line one", "line two"), lyrics.lines.map { it.text })
+    }
 }
