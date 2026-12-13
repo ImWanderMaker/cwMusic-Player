@@ -126,7 +126,7 @@ fun LoginScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(text = "cwMusic", style = MaterialTheme.typography.headlineLarge)
+        Text(text = "cwMusic Player", style = MaterialTheme.typography.headlineLarge)
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = "음악 서버를 선택하고 로그인해 주세요.",
