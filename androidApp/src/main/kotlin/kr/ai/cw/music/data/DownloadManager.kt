@@ -40,7 +40,7 @@ data class DownloadedTrack(
      * (user-chosen folder / SD card).
      */
     val mediaStoreUri: String? = null,
-    /** e.g. Music/cwMusic/{앨범 아티스트}/{앨범명}. */
+    /** e.g. Music/cwMusic/{서버명}/{앨범 아티스트}/{앨범명}. */
     val relativePath: String? = null,
     /** Server display name at download time, for path rebuilds. */
     val serverName: String = "",
@@ -120,7 +120,7 @@ sealed interface DownloadState {
  *
  * Original files are stored as-is (no transcoding, tags and
  * embedded art preserved). Locations (spec 4.1): app-private,
- * shared `Music/cwMusic/{앨범 아티스트}/{앨범명}/`
+ * shared `Music/cwMusic/{서버명}/{앨범 아티스트}/{앨범명}/`
  * `{트랙번호}. {곡제목}.{확장자}` via MediaStore, or a user-chosen
  * SAF folder (incl. SD card) with the same sub-path layout.
  * Existing files can be moved when the location changes; the
@@ -242,9 +242,10 @@ class DownloadManager(context: Context) {
 
     /**
      * Re-registers download files already sitting in the shared
-     * `Music/cwMusic/` folder (both the current
-     * `{앨범 아티스트}/{앨범명}/` layout and the older
-     * `{서버명}/{앨범 아티스트}/{앨범명}/` layout). This is what
+     * `Music/cwMusic/` folder (the spec
+     * `{서버명}/{앨범 아티스트}/{앨범명}/` layout, plus the
+     * server-less `{앨범 아티스트}/{앨범명}/` layout briefly
+     * written by one build). This is what
      * makes downloads survive uninstall/reinstall: the files
      * stay in shared storage, but the registry (index.json) is
      * app-private and is gone, so without a scan only newly
@@ -439,7 +440,7 @@ class DownloadManager(context: Context) {
                             folderAlbum = rest[1]
                         }
                         rest.size >= 3 -> {
-                            // Older layout with a server-name
+                            // Spec layout with a server-name
                             // segment. Files of a different
                             // server register when that server
                             // is active, not under this one.
@@ -1356,7 +1357,7 @@ class DownloadManager(context: Context) {
     ): DownloadedTrack {
         return when (location) {
             DownloadLocation.SHARED_MUSIC -> {
-                val relativePath = sharedRelativePath(track)
+                val relativePath = sharedRelativePath(server, track)
                 val displayName = sharedDisplayName(track, suffix)
                 val uri = publishToMediaStore(
                     source, displayName, relativePath, suffix,
@@ -1379,6 +1380,7 @@ class DownloadManager(context: Context) {
                     )
                 val relativeParts = listOf(
                     "cwMusic",
+                    sanitizePathPart(server.name),
                     sanitizePathPart(
                         track.albumArtist ?: track.artist
                             ?: "알 수 없는 아티스트",
@@ -1427,18 +1429,23 @@ class DownloadManager(context: Context) {
     }
 
     /**
-     * Shared path: Music/cwMusic/{앨범 아티스트}/{앨범명}, album
-     * artist falling back to track artist. The server name is
-     * not a path segment: for the cw Music server it duplicated
-     * the app folder (Music/cwMusic/cw Music/...). Older files
-     * under Music/cwMusic/{서버명}/... are still recognised by
-     * [scanSharedDownloads]. Multi-disc subfolder only when a
-     * later disc is known.
+     * Shared path (spec 4.1):
+     * Music/cwMusic/{서버명}/{앨범 아티스트}/{앨범명}, album
+     * artist falling back to track artist. For the cw Music
+     * server this reads Music/cwMusic/cw Music/... — app
+     * folder plus server-name folder, as specified, not a
+     * duplication. Server-less files written by one build
+     * are still recognised by [scanSharedDownloads].
+     * Multi-disc subfolder only when a later disc is known.
      */
-    private fun sharedRelativePath(track: Track): String {
+    private fun sharedRelativePath(
+        server: MusicServer,
+        track: Track,
+    ): String {
         val parts = mutableListOf(
             Environment.DIRECTORY_MUSIC,
             "cwMusic",
+            sanitizePathPart(server.name),
             sanitizePathPart(track.albumArtist ?: track.artist ?: "알 수 없는 아티스트"),
             sanitizePathPart(track.album ?: "알 수 없는 앨범"),
         )
@@ -1524,7 +1531,7 @@ class DownloadManager(context: Context) {
 
     /**
      * Publishes into a SAF tree (user folder / SD card, spec 4.1),
-     * creating the cwMusic/{아티스트}/{앨범} subfolders.
+     * creating the cwMusic/{서버명}/{아티스트}/{앨범} subfolders.
      * Same-name collisions get a " (2)" suffix instead of
      * overwriting an unrelated file.
      */
