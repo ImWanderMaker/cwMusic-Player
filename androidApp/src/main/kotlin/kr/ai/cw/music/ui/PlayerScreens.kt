@@ -392,7 +392,7 @@ fun FullPlayerScreen(
                 }
                 val previousLabel = stringResource(R.string.a11y_previous)
                 val playPauseLabel = stringResource(
-                    if (playback.isPlaying) {
+                    if (playback.isPlaying || playback.isBuffering) {
                         R.string.a11y_pause
                     } else {
                         R.string.a11y_play
@@ -401,7 +401,7 @@ fun FullPlayerScreen(
                 val nextLabel = stringResource(R.string.a11y_next)
                 DeckButton(Mark.Previous, previousLabel) { playback.previous() }
                 DeckButton(if (playback.isPlaying) Mark.Pause else Mark.Play,
-                    playPauseLabel, big = true) { playback.togglePlayPause() }
+                    playPauseLabel, big = true, loading = playback.isBuffering) { playback.togglePlayPause() }
                 DeckButton(Mark.Next, nextLabel) { playback.next() }
                 DeckButton(Mark.Repeat, stringResource(when (playback.repeatMode) {
                     RepeatMode.OFF -> R.string.player_repeat

@@ -85,7 +85,7 @@ internal fun Glyph(
 @Composable
 internal fun DeckButton(
     mark: Mark, label: String, active: Boolean = false, enabled: Boolean = true,
-    big: Boolean = false, badge: String? = null, click: () -> Unit,
+    big: Boolean = false, badge: String? = null, loading: Boolean = false, click: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val tint = when {
@@ -99,7 +99,14 @@ internal fun DeckButton(
         modifier = if (big) Modifier.size(58.dp).background(colors.primary, CircleShape) else Modifier,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Glyph(mark, label, tint, if (big) 28.dp else 23.dp, solid = mark == Mark.Heart && active)
+            if (loading) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    modifier = Modifier.size(if (big) 38.dp else 28.dp), color = tint, strokeWidth = 2.dp,
+                )
+                Glyph(Mark.Pause, label, tint, if (big) 22.dp else 16.dp)
+            } else {
+                Glyph(mark, label, tint, if (big) 28.dp else 23.dp, solid = mark == Mark.Heart && active)
+            }
             if (badge != null) Text(badge, color = tint, style = MaterialTheme.typography.labelSmall)
         }
     }

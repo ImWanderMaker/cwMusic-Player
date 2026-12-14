@@ -1,6 +1,8 @@
 package kr.ai.cw.music.ui
 
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.runtime.collectAsState
+import kr.ai.cw.music.playback.StreamRecovery
 import androidx.compose.material3.SnackbarHostState
 
 import androidx.compose.foundation.combinedClickable
@@ -174,6 +176,21 @@ fun AppRoot(openPlayerRequests: Int = 0) {
             ) {
             val notices = remember { SnackbarHostState() }
             val noticeScope = rememberCoroutineScope()
+            val failure by StreamRecovery.failure.collectAsState()
+            val retryLabel = stringResource(R.string.common_retry)
+            val failedMessage = stringResource(R.string.stream_failed)
+            LaunchedEffect(failure) {
+                val event = failure ?: return@LaunchedEffect
+                notices.currentSnackbarData?.dismiss()
+                val result = notices.showSnackbar(
+                    message = failedMessage, actionLabel = retryLabel,
+                    duration = androidx.compose.material3.SnackbarDuration.Long,
+                )
+                if (StreamRecovery.failure.value === event) {
+                    StreamRecovery.failure.value = null
+                    if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) event.retry()
+                }
+            }
             AppContent(
                 notifyUser = { message ->
                     noticeScope.launch {
@@ -440,10 +457,7 @@ private fun AppContent(
     // Network changes drive quality/download policy (3.1/4.2).
     DisposableEffect(context) {
         val unregister = NetworkPolicy.observe(context) {
-            val kind = NetworkPolicy.currentKind(context)
-            // Callback arrives on a binder thread.
-            android.os.Handler(android.os.Looper.getMainLooper())
-                .post { networkKind = kind }
+            networkKind = NetworkPolicy.currentKind(context)
         }
         onDispose { unregister() }
     }
@@ -717,6 +731,7 @@ private fun AppContent(
         val observer = androidx.lifecycle.LifecycleEventObserver {
                 _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                networkKind = NetworkPolicy.currentKind(context)
                 if (firstResume) {
                     firstResume = false
                 } else if (!offlineMode) {
@@ -813,6 +828,17 @@ private fun AppContent(
         if (offlineMode) null else session.coverUrl(track.coverArtId)
 
     fun playTracks(tracks: List<Track>, startIndex: Int) {
+        val selected = tracks.getOrNull(startIndex) ?: return
+        networkKind = NetworkPolicy.currentKind(context)
+        val localOnly = offlineMode || effectiveQualityKbps() == null
+        if (localOnly && downloadManager.localUri(session.server, selected.id) == null) {
+            notifyUser(context.getString(when {
+                offlineMode -> R.string.status_offline_play_only
+                networkKind == NetworkKind.ROAMING -> R.string.status_roaming_blocked
+                else -> R.string.status_stream_blocked
+            }))
+            return
+        }
         miniPlayerDismissed = false
         if (!defaultsApplied) {
             // Repeat/shuffle defaults for the first queue (9.1-3);
@@ -836,39 +862,13 @@ private fun AppContent(
             }
         }
         ensureNotificationPermission()
-        if (offlineMode) {
-            val downloaded = tracks.filter {
-                downloadManager.isDownloaded(session.server, it.id)
+        if (localOnly) {
+            var start = 0
+            val downloaded = tracks.filterIndexed { index, track ->
+                val available = track.id == selected.id || downloadManager.isDownloaded(session.server, track.id)
+                if (available && index < startIndex) start++
+                available
             }
-            if (downloaded.isEmpty()) {
-                statusMessage = context.getString(
-                    R.string.status_offline_play_only,
-                )
-                return
-            }
-            val startTrack = tracks.getOrNull(startIndex)
-            val start = downloaded.indexOfFirst { it.id == startTrack?.id }
-                .takeIf { it >= 0 } ?: 0
-            playback.playQueue(downloaded, start, ::streamUrl, ::coverUrl)
-        } else if (effectiveQualityKbps() == null) {
-            // Roaming/offline block (spec 3.1): only downloaded
-            // tracks in the list can play.
-            val downloaded = tracks.filter {
-                downloadManager.isDownloaded(session.server, it.id)
-            }
-            if (downloaded.isEmpty()) {
-                statusMessage = context.getString(
-                    if (networkKind == NetworkKind.ROAMING) {
-                        R.string.status_roaming_blocked
-                    } else {
-                        R.string.status_stream_blocked
-                    },
-                )
-                return
-            }
-            val startTrack = tracks.getOrNull(startIndex)
-            val start = downloaded.indexOfFirst { it.id == startTrack?.id }
-                .takeIf { it >= 0 } ?: 0
             playback.playQueue(downloaded, start, ::streamUrl, ::coverUrl)
         } else {
             playback.playQueue(tracks, startIndex, ::streamUrl, ::coverUrl)
@@ -1230,14 +1230,7 @@ private fun AppContent(
         val localOnly = downloadManager.isLocalOnlyTrack(track.id)
         return TrackMenuActions(
             onPlayNow = {
-                ensureNotificationPermission()
-                if (offlineMode && !downloaded) {
-                    statusMessage = context.getString(
-                        R.string.status_offline_play_only,
-                    )
-                } else {
-                    playback.playNow(track, ::streamUrl, ::coverUrl)
-                }
+                playTracks(listOf(track), 0)
             },
             onPlayNext = {
                 ensureNotificationPermission()
@@ -3028,7 +3021,7 @@ private fun MiniPlayer(
             }
             val previousLabel = stringResource(R.string.a11y_previous)
             val playPauseLabel = stringResource(
-                if (playback.isPlaying) {
+                if (playback.isPlaying || playback.isBuffering) {
                     R.string.a11y_pause
                 } else {
                     R.string.a11y_play
@@ -3036,7 +3029,8 @@ private fun MiniPlayer(
             )
             val nextLabel = stringResource(R.string.a11y_next)
             DeckButton(Mark.Previous, previousLabel) { playback.previous() }
-            DeckButton(if (playback.isPlaying) Mark.Pause else Mark.Play, playPauseLabel, active = true) {
+            DeckButton(if (playback.isPlaying) Mark.Pause else Mark.Play, playPauseLabel,
+                active = true, loading = playback.isBuffering) {
                 playback.togglePlayPause()
             }
             DeckButton(Mark.Next, nextLabel) { playback.next() }

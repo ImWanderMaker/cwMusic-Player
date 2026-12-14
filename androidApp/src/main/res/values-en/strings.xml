@@ -817,4 +817,5 @@
     <string name="notice_pinned">Playlist pinned.</string>
     <string name="notice_unpinned">Playlist unpinned.</string>
     <string name="notice_queue_order">Queue order updated.</string>
+    <string name="stream_failed">Streaming failed. Check the connection.</string>
 </resources>

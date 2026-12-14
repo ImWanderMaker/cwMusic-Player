@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
+
 
 /** Current transport kind for quality/download policy (spec 3.1/4.2). */
 enum class NetworkKind { WIFI, MOBILE, ROAMING, OTHER, OFFLINE }
@@ -94,30 +94,26 @@ object NetworkPolicy {
     /**
      * Registers a callback fired (on a binder thread) whenever the
      * default network or its capabilities change. Returns an
-     * unregister action. Callers must hop to the main thread.
+     * unregister action. Observers run on the main thread.
      */
     fun observe(context: Context, onChange: () -> Unit): () -> Unit {
         val manager = context.applicationContext
             .getSystemService(Context.CONNECTIVITY_SERVICE)
             as? ConnectivityManager ?: return {}
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val refresh = Runnable { onChange() }
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = onChange()
-            override fun onLost(network: Network) = onChange()
+            override fun onAvailable(network: Network) { handler.post(refresh) }
+            override fun onLost(network: Network) { handler.post(refresh) }
             override fun onCapabilitiesChanged(
                 network: Network,
                 capabilities: NetworkCapabilities,
-            ) = onChange()
+            ) { handler.post(refresh) }
         }
         return try {
-            manager.registerNetworkCallback(
-                NetworkRequest.Builder()
-                    .addCapability(
-                        NetworkCapabilities.NET_CAPABILITY_INTERNET,
-                    )
-                    .build(),
-                callback,
-            )
+            manager.registerDefaultNetworkCallback(callback)
             val unregister: () -> Unit = {
+                handler.removeCallbacks(refresh)
                 try {
                     manager.unregisterNetworkCallback(callback)
                 } catch (e: Exception) {

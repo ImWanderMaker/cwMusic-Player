@@ -819,4 +819,5 @@
     <string name="notice_pinned">플레이리스트를 상단에 고정했습니다.</string>
     <string name="notice_unpinned">플레이리스트 상단 고정을 해제했습니다.</string>
     <string name="notice_queue_order">재생 대기열 순서를 변경했습니다.</string>
+    <string name="stream_failed">스트리밍을 시작할 수 없습니다. 연결 상태를 확인해 주세요.</string>
 </resources>

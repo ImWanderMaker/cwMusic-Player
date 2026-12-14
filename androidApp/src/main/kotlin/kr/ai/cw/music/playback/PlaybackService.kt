@@ -14,6 +14,7 @@ import android.os.Bundle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -163,10 +164,27 @@ class PlaybackService : MediaLibraryService() {
         engine = player
         effects = AudioEffects(player)
         player.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                handleStreamFailure(player, error)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState != Player.STATE_IDLE) cancelRecovery()
+                if (playbackState == Player.STATE_READY) {
+                    mainHandler.postDelayed(stablePlayback, 10_000L)
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) cancelRecovery()
+            }
+
             override fun onMediaItemTransition(
                 mediaItem: MediaItem?,
                 reason: Int,
             ) {
+                cancelRecovery()
+                if (mediaItem?.mediaId != recoveringId) attempts = 0
                 applyAudioSettings()
                 publishWidgetState()
                 // Gapless off (spec 3.1): insert a short gap on
@@ -453,6 +471,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        cancelRecovery()
         mainHandler.removeCallbacks(playbackTick)
         mainHandler.removeCallbacks(widgetTick)
         audioDeviceCallback?.let { callback ->
@@ -622,6 +641,77 @@ class PlaybackService : MediaLibraryService() {
     private fun account(): SavedAccount? = AccountStore(this).load()
 
     private fun offline(): Boolean = SettingsStore(this).offlineMode
+
+    private var attempts = 0
+    private var recoveringId: String? = null
+    private var pendingRetry: Runnable? = null
+    private val stablePlayback = Runnable { attempts = 0 }
+
+    private fun cancelRecovery() {
+        pendingRetry?.let { mainHandler.removeCallbacks(it) }
+        pendingRetry = null
+        mainHandler.removeCallbacks(stablePlayback)
+        StreamRecovery.failure.value = null
+    }
+
+    private fun handleStreamFailure(player: Player, error: PlaybackException) {
+        cancelRecovery()
+        val item = player.currentMediaItem ?: return
+        val old = item.localConfiguration?.uri ?: return
+        if (old.scheme != "http" && old.scheme != "https") return
+        val index = player.currentMediaItemIndex
+        val position = player.currentPosition.coerceAtLeast(0L)
+        if (recoveringId != item.mediaId) attempts = 0
+        recoveringId = item.mediaId
+        val http = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
+            ?.responseCode
+        val delay = streamRetryDelay(attempts, error.errorCode, http)
+
+        fun stillFailed() = engine === player && player.playerError === error &&
+            player.currentMediaItemIndex == index && player.currentMediaItem == item
+
+        fun restart(): Boolean {
+            if (offline()) return false
+            val quality = NetworkPolicy.effectiveQualityKbps(this, SettingsStore(this)) ?: return false
+            val active = account() ?: return false
+            val id = item.mediaId.removePrefix(PREFIX_TRACK)
+            val url = client.streamUrl(active.server, active.credentials, id, quality.takeIf { it > 0 })
+            val fresh = Uri.parse(url)
+            if (old.scheme != fresh.scheme || old.authority != fresh.authority ||
+                old.path != fresh.path || old.getQueryParameter("u") != fresh.getQueryParameter("u")
+            ) return false
+            val key = "${fresh.host}:$id:${fresh.getQueryParameter("maxBitRate") ?: "raw"}"
+            val updated = item.buildUpon().setUri(fresh).setCustomCacheKey(key).build()
+            player.replaceMediaItem(index, updated)
+            player.seekTo(index, position)
+            player.prepare()
+            player.play()
+            return true
+        }
+
+        fun offerRetry() {
+            StreamRecovery.failure.value = StreamRecovery.Failure {
+                if (stillFailed()) {
+                    attempts = 0
+                    if (!restart()) offerRetry()
+                }
+            }
+        }
+
+        // Media3 reports the error just before entering IDLE.
+        val task = Runnable {
+            pendingRetry = null
+            if (!stillFailed() || !player.playWhenReady) return@Runnable
+            if (delay == null) {
+                offerRetry()
+            } else {
+                attempts++
+                if (!restart()) offerRetry()
+            }
+        }
+        pendingRetry = task
+        mainHandler.postDelayed(task, delay ?: 0L)
+    }
 
     private fun <T> asyncFuture(
         fallback: T,
@@ -1188,4 +1278,22 @@ class PlaybackService : MediaLibraryService() {
         private const val PREFIX_TRACK = "track:"
         private const val MAX_ITEMS = 100
     }
+}
+
+internal object StreamRecovery {
+    class Failure(val retry: () -> Unit)
+    val failure = kotlinx.coroutines.flow.MutableStateFlow<Failure?>(null)
+}
+
+internal fun streamRetryDelay(attempt: Int, code: Int, http: Int?): Long? {
+    val temporary = when (code) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_TIMEOUT -> true
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+            http == 408 || http == 429 || (http != null && http in 500..599)
+        else -> false
+    }
+    return if (temporary) listOf(1000L, 3000L, 6000L).getOrNull(attempt) else null
 }

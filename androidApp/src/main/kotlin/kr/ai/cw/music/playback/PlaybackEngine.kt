@@ -96,6 +96,8 @@ class PlaybackController(context: Context) {
     fun claimListen(sequence: Long, duration: Long): Boolean =
         sequence == playSequence && listenClock.claim(duration)
 
+    var isBuffering: Boolean by mutableStateOf(false)
+        private set
     var isPlaying: Boolean by mutableStateOf(false)
         private set
 
@@ -173,6 +175,10 @@ class PlaybackController(context: Context) {
         private set
 
     private val listener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            isBuffering = playWhenReady && controller?.playbackState == Player.STATE_BUFFERING
+        }
+
         override fun onIsPlayingChanged(playing: Boolean) {
             updatePlaying(playing)
             if (playing) {
@@ -267,6 +273,7 @@ class PlaybackController(context: Context) {
 
     private fun syncFromPlayer() {
         val player = controller ?: return
+        isBuffering = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
         // Do not clobber optimistic queue state while a play command
         // issued before connecting is still being applied.
         if (player.mediaItemCount == 0 && pendingActions.isNotEmpty()) return
@@ -342,7 +349,7 @@ class PlaybackController(context: Context) {
             if (player.mediaItemCount != items.size) return@withController
             val index = player.currentMediaItemIndex
             val position = player.currentPosition.coerceAtLeast(0L)
-            val wasPlaying = player.isPlaying
+            val wasPlaying = player.playWhenReady
             var replacedCurrent = false
             items.forEachIndexed { i, item ->
                 if (shouldReplace(i, tracks[i])) {
@@ -509,6 +516,7 @@ class PlaybackController(context: Context) {
         currentIndex = index
         withController { player ->
             player.seekTo(index, 0L)
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
             player.play()
         }
     }
@@ -522,7 +530,10 @@ class PlaybackController(context: Context) {
 
     fun togglePlayPause() {
         withController { player ->
-            if (player.isPlaying) player.pause() else player.play()
+            if (player.isPlaying || isBuffering) player.pause() else {
+                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                player.play()
+            }
         }
     }
 

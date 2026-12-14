@@ -2,6 +2,8 @@ package kr.ai.cw.music
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import androidx.media3.common.PlaybackException
+import kr.ai.cw.music.playback.streamRetryDelay
 import kr.ai.cw.music.data.toAppError
 
 class AppUnitTest {
@@ -373,5 +375,19 @@ class PlaylistRemovalTest {
         val rows = kr.ai.cw.music.ui.playlistEntries(listOf(b, a, c, a), pref) { it.id != "b" }
         assertEquals(listOf(2, 3, 1), rows.map { it.index })
         assertEquals(listOf(2, 3), rows.take(2).map { it.index })
+    }
+}
+
+class StreamRecoveryTest {
+    @Test fun limitTransientRetries() {
+        val timeout = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        assertEquals(listOf(1000L, 3000L, 6000L, null),
+            (0..3).map { streamRetryDelay(it, timeout, null) })
+    }
+
+    @Test fun distinguishTemporaryHttpFailures() {
+        val code = PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+        for (status in listOf(408, 429, 503)) assertEquals(1000L, streamRetryDelay(0, code, status))
+        for (status in listOf(401, 403, 404)) assertEquals(null, streamRetryDelay(0, code, status))
     }
 }
