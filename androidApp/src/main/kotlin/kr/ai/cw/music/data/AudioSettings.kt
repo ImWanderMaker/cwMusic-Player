@@ -70,5 +70,5 @@ data class UserEqPreset(
 data class AudioSettings(
     val eq: EqSettings = EqSettings(),
     /** Automatic by default (spec 3.1). */
-    val replayGainMode: ReplayGainMode = ReplayGainMode.AUTO,
+    val replayGainMode: ReplayGainMode = ReplayGainMode.OFF,
 )

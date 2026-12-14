@@ -185,9 +185,9 @@
     <string name="settings_reset_title">Reset to defaults</string>
     <string name="settings_reset_confirm">Reset %1$s settings to defaults? Accounts, downloaded files and server data will not be deleted.</string>
     <string name="settings_reset_button">Reset</string>
-    <string name="settings_reset_category_button">Reset this category to defaults</string>
+    <string name="settings_reset_category_button">Reset this setting to defaults</string>
     <string name="settings_home_section_title">Home sections</string>
-    <string name="settings_home_section_note">Choose which sections to show and their order. Changes apply to Home right away.</string>
+    <string name="settings_home_section_note">Drag the handle to reorder sections. Use the switches to show or hide them.</string>
     <string name="settings_lyrics_title">Lyrics</string>
     <string name="settings_lyrics_external_title">External lyrics search</string>
     <string name="settings_lyrics_external_note">When the server has no synced lyrics, search LRCLIB. Only the track title, artist, album and duration are sent; no account information is sent. Results are cached on this device only for 30 days. Turning this off also hides cached external lyrics.</string>
@@ -281,7 +281,7 @@
     <string name="settings_eq_preset_classical">Classical</string>
     <string name="settings_eq_preset_pop">Pop</string>
     <string name="settings_rg_title">ReplayGain</string>
-    <string name="settings_rg_note">Automatic is the default. Sequential album playback is matched per album; otherwise volume is matched per track. If no information is available, tracks play at their original volume.</string>
+    <string name="settings_rg_note">Off by default. Automatic uses album gain for sequential album playback and track gain otherwise. Without gain data, the original volume is preserved.</string>
     <string name="settings_rg_auto">Automatic</string>
     <string name="settings_rg_track">Track</string>
     <string name="settings_rg_album">Album</string>
@@ -797,4 +797,5 @@
     <string name="home_stat_hours">%1$d h</string>
     <string name="home_stat_minutes">%1$d min</string>
     <string name="home_last_sync">Last synced library</string>
+    <string name="home_empty_starred">No favorite albums yet.</string>
 </resources>

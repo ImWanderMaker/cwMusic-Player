@@ -16,7 +16,7 @@ import kr.ai.cw.music.data.ThemeMode
 // primary/highlight elements; semantic colors stay unchanged.
 @Composable
 fun CwMusicTheme(
-    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    themeMode: ThemeMode = ThemeMode.BLACK,
     accentPreset: AccentPreset = AccentPreset.ORANGE,
     customAccentArgb: Long = -1L,
     content: @Composable () -> Unit,

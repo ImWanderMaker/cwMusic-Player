@@ -2281,7 +2281,7 @@ private fun AppContent(
                         settingsStore.cacheLimitGb = 5
                     }
                     "THEME" -> {
-                        onThemeModeChange(ThemeMode.SYSTEM)
+                        onThemeModeChange(ThemeMode.BLACK)
                         onAccentPresetChange(AccentPreset.ORANGE)
                         keepScreenOn = false
                         settingsStore.keepScreenOn = false
@@ -2370,11 +2370,13 @@ private fun AppContent(
                         settingsStore.externalLyricsChoice = enabled
                     },
                     onShare = { request -> shareRequest = request },
-                    downloadedSizeBytes = { track ->
-                        downloadManager.downloadsFor(session.server)
-                            .firstOrNull { it.track.id == track.id }
-                            ?.sizeBytes
-                    },
+                    menuFor = { track ->
+                    val actions = trackMenu(track)
+                    actions.copy(
+                        onGoArtist = actions.onGoArtist?.let { go -> { onClose(); go() } },
+                        onGoAlbum = actions.onGoAlbum?.let { go -> { onClose(); go() } },
+                    )
+                },
                     isDownloaded = current?.let {
                         downloadManager.isDownloaded(
                             session.server, it.id,

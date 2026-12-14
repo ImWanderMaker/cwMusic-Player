@@ -2064,11 +2064,11 @@ class SettingsStore(context: Context) {
     var themeMode: ThemeMode
         get() = try {
             ThemeMode.valueOf(
-                prefs.getString(KEY_THEME, ThemeMode.SYSTEM.name)
-                    ?: ThemeMode.SYSTEM.name,
+                prefs.getString(KEY_THEME, ThemeMode.BLACK.name)
+                    ?: ThemeMode.BLACK.name,
             )
         } catch (e: IllegalArgumentException) {
-            ThemeMode.SYSTEM
+            ThemeMode.BLACK
         }
         set(value) {
             prefs.edit().putString(KEY_THEME, value.name).apply()
@@ -2142,11 +2142,11 @@ class SettingsStore(context: Context) {
             }
             val mode = try {
                 ReplayGainMode.valueOf(
-                    prefs.getString(KEY_REPLAY_GAIN, ReplayGainMode.AUTO.name)
-                        ?: ReplayGainMode.AUTO.name,
+                    prefs.getString(KEY_REPLAY_GAIN, ReplayGainMode.OFF.name)
+                        ?: ReplayGainMode.OFF.name,
                 )
             } catch (e: IllegalArgumentException) {
-                ReplayGainMode.AUTO
+                ReplayGainMode.OFF
             }
             return AudioSettings(
                 eq = EqSettings(

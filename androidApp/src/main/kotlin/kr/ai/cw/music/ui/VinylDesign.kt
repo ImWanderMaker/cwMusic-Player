@@ -47,6 +47,7 @@ internal enum class Mark(val data: String, val filled: Boolean = false) {
     Volume("M2 9 H6 L12 4 V20 L6 15 H2 Z M16 8 Q20 12 16 16 M19 5 Q26 12 19 19"),
     Down("M4 9 L12 17 L20 9"),
     Right("M9 5 L16 12 L9 19"),
+    Offline("M3 3 L21 21 M8 8 C4 8 2 10 2 13 C2 16 4 18 7 18 H14 M10 5 C14 3 18 6 18 10 C22 10 23 14 21 16"),
     More("M12 4 V4.4 M12 12 V12.4 M12 19.6 V20"),
     Plus("M4 12 H20 M12 4 V20"),
     Gear("M10 2 H14 L15 5 L18 5 L21 8 L19 11 V13 L21 16 L18 19 H15 L14 22 H10 L9 19 H6 L3 16 L5 13 V11 L3 8 L6 5 H9 Z M15.5 12 A3.5 3.5 0 1 1 8.5 12 A3.5 3.5 0 1 1 15.5 12"),

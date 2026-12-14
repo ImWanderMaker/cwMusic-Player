@@ -151,7 +151,9 @@ fun HomeScreen(
     onPlaylistClick: (Playlist) -> Unit = {},
     onGenreClick: (String) -> Unit = {},
 ) {
-    val visibleSections = sections.filter { it.visible }.map { it.section }
+    val ordered = sections.filter { it.visible }.map { it.section }
+    val visibleSections = ordered.filterNot { it == HomeSection.SMART }
+    var starredFailed by remember(session, visibleSections) { mutableStateOf(false) }
     val homeLoadFailed = stringResource(R.string.home_load_failed)
     var reload by remember { mutableIntStateOf(0) }
     var state by remember(session, visibleSections) {
@@ -225,15 +227,13 @@ fun HomeScreen(
                 coroutineScope {
                     val deferred = visibleSections.map { section ->
                         section to async {
-                            session.client.getAlbumList(
-                                session.server, session.credentials,
-                                section.albumListType, size = 20,
-                            )
+                            session.homeAlbums(section, 20)
                         }
                     }
                     val results = deferred.map { (section, job) ->
                         section to job.await()
                     }
+                    starredFailed = results.any { it.first == HomeSection.STARRED && it.second is NavidromeResult.Failure }
                     val failure = results
                         .map { it.second }
                         .filterIsInstance<NavidromeResult.Failure>()
@@ -274,7 +274,9 @@ fun HomeScreen(
     }
 
     val snapshot = rememberHomeSnapshot(session, libraryStore, syncVersion, reload)
-    val mix = rememberSmartMix(session, snapshot, activeTrack, reload)
+    val mix = if (HomeSection.SMART in ordered) {
+        rememberSmartMix(session, snapshot, activeTrack, reload)
+    } else emptyList()
     val current = state
     val data = if (current is LoadState.Ready) current.value else emptyMap()
     val sectionTitles = visibleSections.associateWith {
@@ -286,9 +288,13 @@ fun HomeScreen(
             .fillMaxSize()
             .nestedScroll(pullConnection),
     ) {
-        item(key = "smart-play") {
-            SmartPlayShelf(session, mix, { reload++ }, onSmartPlay)
+        fun androidx.compose.foundation.lazy.LazyListScope.recommendations() {
+            item(key = "smart-play") {
+                SmartPlayShelf(session, mix, { reload++ }, onSmartPlay)
+            }
         }
+        val smartFirst = ordered.firstOrNull() == HomeSection.SMART
+        if (smartFirst) recommendations()
         if (continueListening != null) {
             item(key = "resume") { ContinueListeningCard(continueListening) }
         }
@@ -314,7 +320,28 @@ fun HomeScreen(
                 )
             }
         }
-        visibleSections.forEach { section ->
+        ordered.forEach { section ->
+            if (section == HomeSection.SMART) {
+                if (!smartFirst) recommendations()
+                return@forEach
+            }
+            if (section == HomeSection.STARRED && data[section].isNullOrEmpty() &&
+                current !is LoadState.Loading
+            ) {
+                item(key = "starred-state") {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Text(sectionTitles.getValue(section), style = MaterialTheme.typography.titleLarge)
+                        if (starredFailed || current is LoadState.Failed) {
+                            Text(homeLoadFailed, color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = { reload++ }) { Text(stringResource(R.string.common_retry)) }
+                        } else {
+                            Text(stringResource(R.string.home_empty_starred),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                return@forEach
+            }
             homeSection(
                 session = session,
                 featured = section == visibleSections.first(),
@@ -509,6 +536,21 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(
 }
 
 
+private suspend fun Session.homeAlbums(
+    section: HomeSection, size: Int, offset: Int = 0,
+): NavidromeResult<List<Album>> {
+    if (section == HomeSection.STARRED) {
+        return when (val result = client.getStarred(server, credentials)) {
+            is NavidromeResult.Success -> NavidromeResult.Success(
+                result.value.albums.distinctBy { it.id }.drop(offset).take(size)
+            )
+            is NavidromeResult.Failure -> result
+        }
+    }
+    return client.getAlbumList(server, credentials, requireNotNull(section.albumListType),
+        size = size, offset = offset)
+}
+
 /**
  * Home section "view all" (spec section 7): the full paged album
  * list for one section type.
@@ -532,16 +574,13 @@ private fun HomeSectionAllScreen(
 
     fun loadMore() {
         scope.launch {
-            val result = session.client.getAlbumList(
-                session.server, session.credentials,
-                section.albumListType, size = 100, offset = offset,
-            )
+            val result = session.homeAlbums(section, if (section == HomeSection.STARRED) Int.MAX_VALUE else 100, offset)
             when (result) {
                 is NavidromeResult.Success -> {
                     albums = (albums.orEmpty() + result.value)
                         .distinctBy { it.id }
                     offset += result.value.size
-                    if (result.value.size < 100) exhausted = true
+                    if (section == HomeSection.STARRED || result.value.size < 100) exhausted = true
                 }
                 is NavidromeResult.Failure -> error = result.message
             }

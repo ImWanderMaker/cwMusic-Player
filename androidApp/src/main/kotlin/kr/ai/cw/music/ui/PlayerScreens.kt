@@ -104,7 +104,7 @@ fun FullPlayerScreen(
     externalLyricsChoice: Boolean? = false,
     onExternalLyricsChoiceChange: (Boolean) -> Unit = {},
     onShare: (ShareRequest) -> Unit = {},
-    downloadedSizeBytes: (Track) -> Long? = { null },
+    menuFor: (Track) -> TrackMenuActions,
     isDownloaded: Boolean = false,
     downloadState: DownloadState? = null,
     onDownloadToggle: (Track) -> Unit = {},
@@ -121,7 +121,8 @@ fun FullPlayerScreen(
     val scope = rememberCoroutineScope()
     var showLyrics by remember { mutableStateOf(false) }
     var lyricsFullscreen by remember { mutableStateOf(false) }
-    var showDetails by remember { mutableStateOf(false) }
+    var menuOpen by remember(track?.id) { mutableStateOf(false) }
+    var ratingOpen by remember(track?.id) { mutableStateOf(false) }
     var showCoverZoom by remember { mutableStateOf(false) }
     var extrasOpen by remember { mutableStateOf(false) }
     var heartBurst by remember { mutableStateOf(false) }
@@ -146,17 +147,7 @@ fun FullPlayerScreen(
     }
 
     fun toggleFavorite() {
-        val current = track ?: return
-        if (offlineMode) return
-        val target = !current.starred
-        scope.launch {
-            val result = session.client.setTrackStarred(
-                session.server, session.credentials, current.id, target,
-            )
-            if (result is NavidromeResult.Success) {
-                playback.updateTrackStarred(current.id, target)
-            }
-        }
+        if (track != null && !offlineMode) menuFor(track).onToggleStar?.invoke()
     }
 
     if (track == null) {
@@ -493,59 +484,89 @@ fun FullPlayerScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            PlayerBackButton(onBack)
-            Text(stringResource(R.string.tv_section_now_playing), style = MaterialTheme.typography.titleMedium)
-            DeckButton(Mark.More, stringResource(R.string.player_details)) { showDetails = true }
-        }
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val boxMaxWidth = maxWidth
-            val boxMaxHeight = maxHeight
-            val wide = boxMaxWidth >= 700.dp || boxMaxWidth > boxMaxHeight * 1.35f
-            if (wide) {
-                // Tablet / unfolded foldable / landscape phone
-                // (spec UI-14): LP left, controls right.
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val lpSize = minOf(boxMaxHeight * 0.8f, boxMaxWidth * 0.45f)
-                    lpAndLyrics(Modifier.size(lpSize))
-                    Column(Modifier.weight(1f).fillMaxHeight().padding(start = 24.dp)) {
-                        controls(Modifier.weight(1f).fillMaxWidth())
+    Box(modifier = Modifier.fillMaxSize()) {
+        val headerSpace = if (offlineMode) 48.dp else 0.dp
+        Column(Modifier.fillMaxSize().padding(top = headerSpace)) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val boxMaxWidth = maxWidth
+                val boxMaxHeight = maxHeight
+                val wide = boxMaxWidth >= 700.dp || boxMaxWidth > boxMaxHeight * 1.35f
+                if (wide) {
+                    // Tablet / unfolded foldable / landscape phone
+                    // (spec UI-14): LP left, controls right.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = if (offlineMode) 24.dp else 54.dp,
+                                end = if (offlineMode) 24.dp else 54.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val lpSize = minOf(boxMaxHeight * (if (showLyrics) .95f else .88f), boxMaxWidth * .42f)
+                        lpAndLyrics(Modifier.size(lpSize))
+                        Column(Modifier.weight(1f).fillMaxHeight().padding(start = 24.dp)) {
+                            controls(Modifier.weight(1f).fillMaxWidth())
+                            extraPanel()
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        // Reserve the handle and controls first. The square record takes
+                        // the remaining space instead of clipping the lyrics/queue row.
+                        val focusLyrics = lyricsFullscreen && showLyrics
+                        val minArt = if (focusLyrics) boxMaxHeight * .48f
+                            else minOf(186.dp, boxMaxHeight * .30f)
+                        val maxArt = if (showLyrics) boxMaxWidth else boxMaxWidth * .84f
+                        val reserved = if (extrasOpen) 136.dp else 0.dp
+                        val controlsLimit = (boxMaxHeight - minArt - 64.dp - reserved)
+                            .coerceAtLeast(48.dp)
+                        lpAndLyrics(
+                            Modifier.weight(1f).fillMaxWidth().padding(vertical = 4.dp)
+                                .wrapContentSize(Alignment.Center)
+                                .widthIn(max = maxArt).aspectRatio(1f),
+                        )
+                        controls(Modifier.fillMaxWidth().heightIn(max = controlsLimit))
                         extraPanel()
                     }
                 }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    // Reserve the handle and controls first. The square record takes
-                    // the remaining space instead of clipping the lyrics/queue row.
-                    val focusLyrics = lyricsFullscreen && showLyrics
-                    val minArt = if (focusLyrics) boxMaxHeight * .48f
-                        else minOf(186.dp, boxMaxHeight * .30f)
-                    val maxArt = if (focusLyrics) boxMaxWidth * .88f else boxMaxWidth * .84f
-                    val reserved = if (extrasOpen) 136.dp else 0.dp
-                    val controlsLimit = (boxMaxHeight - minArt - 64.dp - reserved)
-                        .coerceAtLeast(48.dp)
-                    lpAndLyrics(
-                        Modifier.weight(1f).fillMaxWidth().padding(vertical = 4.dp)
-                            .wrapContentSize(Alignment.Center)
-                            .widthIn(max = maxArt).aspectRatio(1f),
-                    )
-                    controls(Modifier.fillMaxWidth().heightIn(max = controlsLimit))
-                    extraPanel()
+            }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        PlayerBackButton(onBack)
+        if (offlineMode) {
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val tint = MaterialTheme.colorScheme.primary
+                Glyph(Mark.Offline, color = tint, size = 18.dp)
+                Text(stringResource(R.string.settings_offline_mode_title),
+                    style = MaterialTheme.typography.labelLarge, color = tint)
+            }
+        }
+        Box {
+            DeckButton(Mark.More, stringResource(R.string.a11y_track_menu)) { menuOpen = true }
+            if (menuOpen || ratingOpen) {
+                val actions = menuFor(track).copy(
+                    isDownloaded = isDownloaded,
+                    onToggleDownload = if (offlineMode && !isDownloaded) null else {
+                        { onDownloadToggle(track) }
+                    },
+                )
+                TrackMenu(actions, actions.isStarred, menuOpen,
+                    onDismiss = { menuOpen = false },
+                    onRatingRequest = { ratingOpen = true },
+                    onStarToggled = {})
+                if (ratingOpen) {
+                    RatingDialog(title = track.title, rating = actions.rating ?: track.rating,
+                        onDismiss = { ratingOpen = false },
+                        onRate = { actions.onRate?.invoke(it) })
                 }
             }
         }
+    }
     }
 
     if (showCoverZoom) {
@@ -566,15 +587,7 @@ fun FullPlayerScreen(
             },
         )
     }
-    if (showDetails) {
-        TrackDetailsDialog(
-            session = session,
-            track = track,
-            offlineMode = offlineMode,
-            downloadedSizeBytes = downloadedSizeBytes(track),
-            onDismiss = { showDetails = false },
-        )
-    }
+
 }
 
 @Composable
@@ -1032,7 +1045,7 @@ private fun LyricsPanel(
     Column(modifier = modifier) {
         // Font size / sync offset / full-screen (spec UI-02).
         Row(
-            modifier = Modifier.align(Alignment.CenterHorizontally).horizontalScroll(rememberScrollState()),
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(horizontal = if (offlineMode) 0.dp else 24.dp).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {

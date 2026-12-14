@@ -1717,7 +1717,7 @@ fun PlaylistDetailScreen(
  * measured row height; the new order is committed on release.
  */
 @Composable
-private fun DragHandle(
+internal fun DragHandle(
     lifted: Boolean,
     onPressedChange: (Boolean) -> Unit,
     onDrag: (Float, Float) -> Unit,

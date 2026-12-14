@@ -15,6 +15,20 @@ class AppUnitTest {
 
 class Phase8UnitTest {
     @org.junit.Test
+    fun defaultsAndCustomHomeOrder() {
+        val old = kr.ai.cw.music.data.parseHomeSections("STARRED:1,RANDOM:0")
+        org.junit.Assert.assertEquals("SMART", old.first().section.name)
+        org.junit.Assert.assertTrue(old.first().visible)
+        org.junit.Assert.assertTrue(old[1].visible)
+        val saved = kr.ai.cw.music.data.parseHomeSections("RANDOM:1,SMART:0,STARRED:0")
+        org.junit.Assert.assertEquals("SMART", saved[1].section.name)
+        org.junit.Assert.assertFalse(saved[1].visible)
+        org.junit.Assert.assertEquals(saved, kr.ai.cw.music.data.parseHomeSections(
+            kr.ai.cw.music.data.serializeHomeSections(saved)))
+        org.junit.Assert.assertEquals("OFF", kr.ai.cw.music.data.AudioSettings().replayGainMode.name)
+    }
+
+    @org.junit.Test
     fun homeSectionsRoundTrip() {
         val config = listOf(
             kr.ai.cw.music.data.HomeSectionConfig(
@@ -29,9 +43,9 @@ class Phase8UnitTest {
         )
         // Order/visibility kept; missing sections appended.
         org.junit.Assert.assertEquals(
-            kr.ai.cw.music.data.HomeSection.RANDOM, parsed[0].section,
+            kr.ai.cw.music.data.HomeSection.RANDOM, parsed[1].section,
         )
-        org.junit.Assert.assertEquals(false, parsed[1].visible)
+        org.junit.Assert.assertEquals(false, parsed[2].visible)
         org.junit.Assert.assertEquals(
             kr.ai.cw.music.data.HomeSection.entries.size, parsed.size,
         )
