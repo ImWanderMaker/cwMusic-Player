@@ -557,7 +557,7 @@ fun FullPlayerScreen(
                     TrackMenu(actions, actions.isStarred, menuOpen,
                         onDismiss = { menuOpen = false },
                         onRatingRequest = { ratingOpen = true },
-                        onStarToggled = {})
+                    )
                     if (ratingOpen) {
                         RatingDialog(title = track.title, rating = actions.rating ?: track.rating,
                             onDismiss = { ratingOpen = false },

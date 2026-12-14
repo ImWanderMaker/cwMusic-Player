@@ -90,6 +90,8 @@ class Session(
     val credentials: Credentials,
     val client: NavidromeClient,
 ) {
+    var favoritesRevision by mutableIntStateOf(0)
+
     /** Token-bearing cover URL for the image loader; never logged. */
     fun coverUrl(coverArtId: String?, sizePx: Int = 300): String? =
         coverArtId?.let { client.coverArtUrl(server, credentials, it, sizePx) }
@@ -113,6 +115,7 @@ class TrackListActions(
     val onShufflePlay: (List<Track>) -> Unit,
     val onShare: (ShareRequest) -> Unit,
     val onMessage: (String) -> Unit,
+    val onNotice: (String) -> Unit,
 )
 
 private sealed interface LoadState<out T> {
@@ -145,6 +148,8 @@ fun HomeScreen(
     syncVersion: Long,
     activeTrack: Track?,
     onSmartPlay: (List<Track>, Int) -> Unit,
+    onTrackMenu: (Track) -> TrackMenuActions,
+    onOpenFavorites: () -> Unit,
     sections: List<HomeSectionConfig> = defaultHomeSections(),
     continueListening: ContinueListening? = null,
     onAlbumClick: (Album) -> Unit,
@@ -152,8 +157,10 @@ fun HomeScreen(
     onGenreClick: (String) -> Unit = {},
 ) {
     val ordered = sections.filter { it.visible }.map { it.section }
-    val visibleSections = ordered.filterNot { it == HomeSection.SMART }
-    var starredFailed by remember(session, visibleSections) { mutableStateOf(false) }
+    val visibleSections = ordered.filterNot { it == HomeSection.SMART || it == HomeSection.STARRED }
+    val showFavorites = HomeSection.STARRED in ordered
+    var favorites by remember(session, showFavorites) { mutableStateOf<Starred?>(null) }
+    var starredFailed by remember(session, showFavorites) { mutableStateOf(false) }
     val homeLoadFailed = stringResource(R.string.home_load_failed)
     var reload by remember { mutableIntStateOf(0) }
     var state by remember(session, visibleSections) {
@@ -218,6 +225,14 @@ fun HomeScreen(
         return
     }
 
+    LaunchedEffect(session, showFavorites, reload, session.favoritesRevision) {
+        if (!showFavorites) return@LaunchedEffect
+        starredFailed = false
+        when (val result = session.client.getStarred(session.server, session.credentials)) {
+            is NavidromeResult.Success -> favorites = result.value
+            is NavidromeResult.Failure -> starredFailed = true
+        }
+    }
     LaunchedEffect(session, visibleSections, reload) {
         if (visibleSections.isEmpty()) {
             state = LoadState.Ready(emptyMap())
@@ -233,7 +248,7 @@ fun HomeScreen(
                     val results = deferred.map { (section, job) ->
                         section to job.await()
                     }
-                    starredFailed = results.any { it.first == HomeSection.STARRED && it.second is NavidromeResult.Failure }
+
                     val failure = results
                         .map { it.second }
                         .filterIsInstance<NavidromeResult.Failure>()
@@ -320,26 +335,51 @@ fun HomeScreen(
                 }
                 return@forEach
             }
-            if (section == HomeSection.STARRED && data[section].isNullOrEmpty() &&
-                current !is LoadState.Loading
-            ) {
-                item(key = "starred-state") {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                        Text(sectionTitles.getValue(section), style = MaterialTheme.typography.titleLarge)
-                        if (starredFailed || current is LoadState.Failed) {
-                            Text(homeLoadFailed, color = MaterialTheme.colorScheme.error)
-                            TextButton(onClick = { reload++ }) { Text(stringResource(R.string.common_retry)) }
-                        } else {
-                            Text(stringResource(R.string.home_empty_starred),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (section == HomeSection.STARRED) {
+                val songs = favorites?.tracks.orEmpty().distinctBy { it.id }
+                val albums = favorites?.albums.orEmpty()
+                item(key = "favorites-heading") {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(onClick = onOpenFavorites)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.home_favorite_tracks), Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleLarge)
+                        Glyph(Mark.Right, stringResource(R.string.common_view_all), size = 18.dp)
+                    }
+                }
+                if (starredFailed) {
+                    item(key = "favorites-error") {
+                        TextButton(onClick = { reload++ }) {
+                            Text(homeLoadFailed + " · " + stringResource(R.string.common_retry))
                         }
                     }
+                } else if (favorites == null) {
+                    item { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                } else if (songs.isEmpty()) {
+                    item {
+                        Text(stringResource(R.string.home_favorite_hint), Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                itemsIndexed(songs.take(5), key = { _, song -> "fav-song-" + song.id }) { index, song ->
+                    TrackRow(
+                        track = song, isCurrent = activeTrack?.id == song.id,
+                        coverUrl = session.coverUrl(song.coverArtId),
+                        onClick = { onSmartPlay(songs, index) },
+                        menuActions = onTrackMenu(song),
+                    )
+                }
+                if (albums.isNotEmpty()) {
+                    homeSection(session, false, sectionTitles.getValue(section), albums.take(20),
+                        onAlbumClick, onViewAll = { viewAllSection = section })
                 }
                 return@forEach
             }
             homeSection(
                 session = session,
-                featured = section == visibleSections.first(),
+                featured = section == visibleSections.firstOrNull(),
                 title = sectionTitles.getValue(section),
                 albums = data[section].orEmpty(),
                 onAlbumClick = onAlbumClick,
@@ -820,7 +860,7 @@ private fun LibraryCategoryScreen(
     }
 
     val libraryContext = LocalContext.current
-    LaunchedEffect(session, category) {
+    LaunchedEffect(session, category, if (category == LibraryCategory.FAVORITES) session.favoritesRevision else 0) {
         error = null
         // Local index first (spec 9.5): show stored data while
         // the server refresh below runs.
@@ -2378,6 +2418,7 @@ fun AlbumDetailScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val scope = rememberCoroutineScope()
+    val favoriteContext = LocalContext.current
     val albumListState = rememberLazyListState()
     val header = rememberDetailHeader(album.id, 120.dp)
     val ratingSavedTemplate = stringResource(R.string.rating_saved, 0)
@@ -2535,6 +2576,10 @@ fun AlbumDetailScreen(
                                         detail.album.id, target,
                                     )
                                 if (result is NavidromeResult.Success) {
+                                    session.favoritesRevision++
+                                    actions.onNotice(favoriteContext.getString(
+                                        if (target) R.string.status_star_added else R.string.status_star_removed
+                                    ))
                                     state = LoadState.Ready(
                                         detail.copy(
                                             album = detail.album.copy(
@@ -2737,6 +2782,7 @@ fun ArtistDetailScreen(
         mutableStateOf(artist)
     }
     val scope = rememberCoroutineScope()
+    val favoriteContext = LocalContext.current
 
     LaunchedEffect(session, artist.id) {
         val detailResult = session.client.getArtist(
@@ -2956,6 +3002,10 @@ fun ArtistDetailScreen(
                                         if (result is
                                             NavidromeResult.Success
                                         ) {
+                                            session.favoritesRevision++
+                                            actions.onNotice(favoriteContext.getString(
+                                                if (target) R.string.status_star_added else R.string.status_star_removed
+                                            ))
                                             artistState =
                                                 artistState.copy(
                                                     starred = target,

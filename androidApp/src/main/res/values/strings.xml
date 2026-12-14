@@ -136,7 +136,7 @@
     <string name="playlists_private">개인</string>
     <string name="playlists_load_failed">플레이리스트를 불러오지 못했습니다.</string>
     <string name="playlists_download_all">전체 다운로드</string>
-    <string name="playlists_added">\'%1$s\'에 추가했습니다.</string>
+    <string name="playlists_added">재생목록에 추가되었습니다. (%1$s)</string>
     <string name="playlists_add_unconfirmed">추가 결과를 서버에서 확인하지 못했습니다.</string>
     <string name="playlists_new_create">+ 새 플레이리스트 만들기</string>
     <string name="playlists_duplicate_title">이미 들어 있는 곡</string>
@@ -475,7 +475,7 @@
     <string name="playlists_add_favorites">즐겨찾기 전체 추가</string>
     <string name="playlists_add_from_other">다른 플레이리스트에서 추가</string>
     <string name="playlists_search_songs">곡 검색해서 추가</string>
-    <string name="playlists_added_count">%1$d곡을 추가했습니다.</string>
+    <string name="playlists_added_count">재생목록에 %1$d곡이 추가되었습니다.</string>
     <string name="playlists_duplicate_count">이미 들어 있는 곡이 %1$d곡 있습니다. 어떻게 할까요?</string>
     <string name="playlists_add_new_only">새 곡만 추가</string>
     <string name="playlists_add_all_anyway">모두 추가</string>
@@ -497,7 +497,7 @@
     <string name="multi_play_next">다음에 재생</string>
     <string name="multi_play_last">마지막에 재생</string>
     <string name="multi_done">완료</string>
-    <string name="multi_starred">%1$d곡을 즐겨찾기에 추가했습니다.</string>
+    <string name="multi_starred">%1$d곡을 즐겨찾기에 추가되었습니다.</string>
     <string name="status_star_added">즐겨찾기에 추가했습니다.</string>
     <string name="status_star_removed">즐겨찾기에서 제거했습니다.</string>
     <string name="status_related_none">연관곡을 찾지 못했습니다.</string>
@@ -800,4 +800,11 @@
     <string name="home_stat_minutes">%1$d분</string>
     <string name="home_last_sync">마지막 동기화 기준</string>
     <string name="home_empty_starred">즐겨찾기에 추가한 앨범이 없습니다.</string>
+    <string name="home_favorites_setting">즐겨찾기 곡·앨범</string>
+    <string name="home_favorite_tracks">즐겨찾기 곡</string>
+    <string name="home_favorite_hint">곡에서 하트를 누르면 여기에 표시됩니다.</string>
+    <string name="playlist_already_added">이미 재생목록에 있는 곡입니다.</string>
+    <string name="queue_tracks_added">재생 대기열에 추가되었습니다.</string>
+    <string name="favorites_partial">즐겨찾기 추가 %1$d곡 · 실패 %2$d곡</string>
+    <string name="favorites_already">이미 즐겨찾기에 등록된 곡입니다.</string>
 </resources>

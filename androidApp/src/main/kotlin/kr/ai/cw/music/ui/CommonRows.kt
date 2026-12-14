@@ -742,11 +742,7 @@ fun TrackRow(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var showRating by remember { mutableStateOf(false) }
-    // Local heart state so the row reacts immediately; the owning
-    // screen still persists to the server and reports failures.
-    var starred by remember(track.id, track.starred, menuActions?.isStarred) {
-        mutableStateOf(menuActions?.isStarred ?: track.starred)
-    }
+    val starred = menuActions?.isStarred ?: track.starred
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -849,7 +845,6 @@ fun TrackRow(
             )
             Box(
                 modifier = Modifier.trackActionSlot().clickable {
-                    starred = !starred
                     val action = onToggleStar ?: menuActions?.onToggleStar
                     action?.invoke()
                 },
@@ -895,7 +890,6 @@ fun TrackRow(
                     expanded = menuExpanded,
                     onDismiss = { menuExpanded = false },
                     onRatingRequest = { showRating = true },
-                    onStarToggled = { starred = !starred },
                 )
             }
         }
@@ -917,7 +911,7 @@ internal fun TrackMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     onRatingRequest: () -> Unit,
-    onStarToggled: () -> Unit,
+
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(
@@ -953,7 +947,7 @@ internal fun TrackMenu(
                 },
                 onClick = {
                     onDismiss()
-                    onStarToggled()
+
                     action()
                 },
             )

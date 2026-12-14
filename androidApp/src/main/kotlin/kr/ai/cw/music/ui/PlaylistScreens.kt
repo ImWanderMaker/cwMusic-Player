@@ -1667,7 +1667,7 @@ fun PlaylistDetailScreen(
             onDismiss = { showAddTracks = false },
             onDone = { message ->
                 showAddTracks = false
-                actions.onMessage(message)
+                actions.onNotice(message)
                 reload++
             },
         )
@@ -1820,7 +1820,10 @@ private fun AddTracksToPlaylistDialog(
     }
 
     fun addIds(ids: List<String>) {
-        if (ids.isEmpty()) return
+        if (ids.isEmpty()) {
+            onDone(context.getString(R.string.playlist_already_added))
+            return
+        }
         scope.launch {
             val result = session.client.updatePlaylist(
                 session.server, session.credentials, playlist.id,
@@ -2056,13 +2059,11 @@ fun AddToPlaylistDialog(
         }
     }
 
-    fun addTo(playlist: Playlist, ids: List<String>) {
+    var duplicateContents by remember { mutableStateOf(emptyList<String>()) }
+
+    fun addTo(playlist: Playlist, ids: List<String>, before: List<String>) {
         if (ids.isEmpty()) {
-            onDone(
-                context.getString(
-                    R.string.playlists_added, playlist.name,
-                ),
-            )
+            onDone(context.getString(R.string.playlist_already_added))
             return
         }
         scope.launch {
@@ -2076,10 +2077,8 @@ fun AddToPlaylistDialog(
                     val check = session.client.getPlaylist(
                         session.server, session.credentials, playlist.id,
                     )
-                    val storedIds = (check as? NavidromeResult.Success)
-                        ?.value?.tracks?.map { it.id }?.toSet()
-                        ?: emptySet()
-                    val stored = ids.all { it in storedIds }
+                    val stored = (check as? NavidromeResult.Success)?.value?.tracks
+                        ?.map { it.id }?.let { confirmsPlaylistAddition(before, ids, it) } == true
                     onDone(
                         if (stored) {
                             context.getString(
@@ -2108,9 +2107,10 @@ fun AddToPlaylistDialog(
                     val duplicates = tracks.count { it.id in existing }
                     if (duplicates > 0) {
                         duplicateTarget = playlist
+                        duplicateContents = existing
                         duplicateCount = duplicates
                     } else {
-                        addTo(playlist, tracks.map { it.id })
+                        addTo(playlist, tracks.map { it.id }, existing)
                     }
                 }
             }
@@ -2220,24 +2220,11 @@ fun AddToPlaylistDialog(
                         duplicateTarget = null
                         if (tracks.size == 1) {
                             // Single track: confirm means add anyway.
-                            addTo(playlist, tracks.map { it.id })
+                            addTo(playlist, tracks.map { it.id }, duplicateContents)
                             return@TextButton
                         }
-                        scope.launch {
-                            val detail = session.client.getPlaylist(
-                                session.server, session.credentials,
-                                playlist.id,
-                            )
-                            val existing =
-                                (detail as? NavidromeResult.Success)
-                                    ?.value?.tracks?.map { it.id }
-                                    ?: emptyList()
-                            addTo(
-                                playlist,
-                                tracks.map { it.id }
-                                    .filterNot { it in existing },
-                            )
-                        }
+                        addTo(playlist, tracks.map { it.id }.filterNot { it in duplicateContents },
+                            duplicateContents)
                     },
                 ) {
                     Text(
@@ -2257,7 +2244,7 @@ fun AddToPlaylistDialog(
                         TextButton(
                             onClick = {
                                 duplicateTarget = null
-                                addTo(playlist, tracks.map { it.id })
+                                addTo(playlist, tracks.map { it.id }, duplicateContents)
                             },
                         ) {
                             Text(
@@ -2338,4 +2325,16 @@ fun NameDialog(
             }
         },
     )
+}
+
+/** An existing copy alone cannot confirm a second insertion. */
+internal fun confirmsPlaylistAddition(
+    before: List<String>, added: List<String>, after: List<String>,
+): Boolean {
+    if (added.isEmpty()) return false
+    val previous = before.groupingBy { it }.eachCount()
+    val stored = after.groupingBy { it }.eachCount()
+    return added.groupingBy { it }.eachCount().all { (id, count) ->
+        stored.getOrDefault(id, 0) >= previous.getOrDefault(id, 0) + count
+    }
 }

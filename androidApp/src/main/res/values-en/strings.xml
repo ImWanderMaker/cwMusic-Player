@@ -798,4 +798,11 @@
     <string name="home_stat_minutes">%1$d min</string>
     <string name="home_last_sync">Last synced library</string>
     <string name="home_empty_starred">No favorite albums yet.</string>
+    <string name="home_favorites_setting">Favorite songs and albums</string>
+    <string name="home_favorite_tracks">Favorite songs</string>
+    <string name="home_favorite_hint">Tap the heart on a song to see it here.</string>
+    <string name="playlist_already_added">Already in this playlist.</string>
+    <string name="queue_tracks_added">Added to the queue.</string>
+    <string name="favorites_partial">Added %1$d to favorites · %2$d failed</string>
+    <string name="favorites_already">Already in favorites.</string>
 </resources>

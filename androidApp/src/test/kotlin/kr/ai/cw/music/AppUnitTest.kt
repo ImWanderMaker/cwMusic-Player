@@ -348,3 +348,15 @@ class HomeAndReorderTest {
         assertEquals(false, mix.any { it.id == "0" })
     }
 }
+
+class PlaylistFeedbackTest {
+    @Test
+    fun requireNewOccurrencesBeforeShowingSuccess() {
+        val before = listOf("a")
+        val added = listOf("a", "b", "b")
+        assertEquals(false, kr.ai.cw.music.ui.confirmsPlaylistAddition(before, added, listOf("a", "b", "b")))
+        assertEquals(false, kr.ai.cw.music.ui.confirmsPlaylistAddition(before, added, listOf("a", "a", "b")))
+        assertEquals(true, kr.ai.cw.music.ui.confirmsPlaylistAddition(before, added, before + added))
+        assertEquals(false, kr.ai.cw.music.ui.confirmsPlaylistAddition(before, emptyList(), before))
+    }
+}

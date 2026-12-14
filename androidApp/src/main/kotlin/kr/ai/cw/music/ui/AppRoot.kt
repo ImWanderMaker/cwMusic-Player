@@ -1,5 +1,8 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -169,7 +172,15 @@ fun AppRoot(openPlayerRequests: Int = 0) {
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .consumeWindowInsets(WindowInsets.safeDrawing),
             ) {
+            val notices = remember { SnackbarHostState() }
+            val noticeScope = rememberCoroutineScope()
             AppContent(
+                notifyUser = { message ->
+                    noticeScope.launch {
+                        notices.currentSnackbarData?.dismiss()
+                        notices.showSnackbar(message)
+                    }
+                },
                 settingsStore = settingsStore,
                 themeMode = themeMode,
                 onThemeModeChange = { mode ->
@@ -191,6 +202,10 @@ fun AppRoot(openPlayerRequests: Int = 0) {
                 },
                 openPlayerRequests = openPlayerRequests,
             )
+            SnackbarHost(
+                hostState = notices,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp),
+            )
             }
         }
     }
@@ -198,6 +213,7 @@ fun AppRoot(openPlayerRequests: Int = 0) {
 
 @Composable
 private fun AppContent(
+    notifyUser: (String) -> Unit,
     settingsStore: SettingsStore,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
@@ -391,7 +407,7 @@ private fun AppContent(
     var ratingOverrides by remember {
         mutableStateOf<Map<String, Int?>>(emptyMap())
     }
-    var starredOverrides by remember {
+    var starredOverrides by remember(account?.id) {
         mutableStateOf<Map<String, Boolean>>(emptyMap())
     }
     val libraryPrefs = remember { LibraryPrefs(context) }
@@ -964,28 +980,33 @@ private fun AppContent(
         enqueueDownloads(pending, allowOnce = false)
     }
 
+    val pendingStars = remember(session) { mutableSetOf<String>() }
     fun toggleStarTrack(track: Track) {
-        if (offlineMode) return
+        if (offlineMode || !pendingStars.add(track.id)) return
         val current = starredOverrides[track.id] ?: track.starred
         val target = !current
         uiScope.launch {
-            val result = client.setTrackStarred(
-                session.server, session.credentials, track.id, target,
-            )
+            val result = try {
+                client.setTrackStarred(session.server, session.credentials, track.id, target)
+            } finally {
+                pendingStars.remove(track.id)
+            }
+            if (account?.id != currentAccount.id) return@launch
             when (result) {
                 is NavidromeResult.Success -> {
                     starredOverrides = starredOverrides + (track.id to target)
                     playback.updateTrackStarred(track.id, target)
-                    statusMessage = context.getString(
+                    session.favoritesRevision++
+                    notifyUser(context.getString(
                         if (target) {
                             R.string.status_star_added
                         } else {
                             R.string.status_star_removed
                         },
-                    )
+                    ))
                 }
                 is NavidromeResult.Failure ->
-                    statusMessage = result.message
+                    notifyUser(result.message)
             }
         }
     }
@@ -999,26 +1020,30 @@ private fun AppContent(
         }
         uiScope.launch {
             var done = 0
-            tracks.forEach { track ->
+            var failures = 0
+            val unique = tracks.distinctBy { it.id }
+            unique.forEach { track ->
                 val current = starredOverrides[track.id] ?: track.starred
                 if (!current) {
                     val result = client.setTrackStarred(
                         session.server, session.credentials,
                         track.id, true,
                     )
+                    if (account?.id != currentAccount.id) return@launch
                     if (result is NavidromeResult.Success) {
                         starredOverrides =
                             starredOverrides + (track.id to true)
                         playback.updateTrackStarred(track.id, true)
                         done++
-                    }
-                } else {
-                    done++
+                    } else failures++
                 }
             }
-            statusMessage = context.getString(
-                R.string.multi_starred, done,
-            )
+            if (done > 0) session.favoritesRevision++
+            notifyUser(when {
+                failures > 0 -> context.getString(R.string.favorites_partial, done, failures)
+                done == 0 -> context.getString(R.string.favorites_already)
+                else -> context.getString(R.string.multi_starred, done)
+            })
         }
     }
 
@@ -1072,6 +1097,7 @@ private fun AppContent(
         }
         miniPlayerDismissed = false
         playback.insertTracks(playable, true, ::streamUrl, ::coverUrl)
+        notifyUser(context.getString(R.string.queue_tracks_added))
     }
 
     fun playLastTracks(tracks: List<Track>) {
@@ -1091,6 +1117,7 @@ private fun AppContent(
         }
         miniPlayerDismissed = false
         playback.insertTracks(playable, false, ::streamUrl, ::coverUrl)
+        notifyUser(context.getString(R.string.queue_tracks_added))
     }
 
     fun playRelated(track: Track) {
@@ -1190,6 +1217,7 @@ private fun AppContent(
             }
         },
         onMessage = { message -> statusMessage = message },
+        onNotice = notifyUser,
     )
 
     fun trackMenu(
@@ -1219,6 +1247,7 @@ private fun AppContent(
                     )
                 } else {
                     playback.playNext(track, ::streamUrl, ::coverUrl)
+                    notifyUser(context.getString(R.string.queue_tracks_added))
                 }
             },
             onPlayLast = {
@@ -1229,6 +1258,7 @@ private fun AppContent(
                     )
                 } else {
                     playback.playLast(track, ::streamUrl, ::coverUrl)
+                    notifyUser(context.getString(R.string.queue_tracks_added))
                 }
             },
             // Playlist editing is blocked offline (spec 4.3).
@@ -1702,7 +1732,7 @@ private fun AppContent(
             onDismiss = { addToPlaylistTracks = null },
             onDone = { message ->
                 addToPlaylistTracks = null
-                statusMessage = message
+                notifyUser(message)
                 playlistRefresh++
             },
         )
@@ -2710,6 +2740,11 @@ private fun AppContent(
                         libraryStore = librarySyncStore,
                         activeTrack = playback.currentTrack,
                         onSmartPlay = ::playTracks,
+                        onTrackMenu = { track -> trackMenu(track) },
+                        onOpenFavorites = {
+                            libraryCategory = LibraryCategory.FAVORITES
+                            tab = Tab.LIBRARY
+                        },
                         sections = homeSections,
                         continueListening = playback.currentTrack
                             ?.takeIf {
@@ -3030,7 +3065,7 @@ private fun MiniPlayer(
             expanded = expanded,
             onDismiss = { expanded = false },
             onRatingRequest = { rating = true },
-            onStarToggled = { /* AppRoot owns starredOverrides. */ },
+
         )
         if (rating) {
             RatingDialog(

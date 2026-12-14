@@ -20,7 +20,7 @@ enum class HomeSection(
     RECENT("최근 재생", R.string.home_section_recent, AlbumListType.RECENT),
     FREQUENT("최다 재생", R.string.home_section_frequent, AlbumListType.FREQUENT),
     RANDOM("랜덤 추천", R.string.home_section_random, AlbumListType.RANDOM),
-    STARRED("즐겨찾기 앨범", R.string.home_section_starred, AlbumListType.STARRED),
+    STARRED("즐겨찾기 곡·앨범", R.string.home_favorites_setting, AlbumListType.STARRED),
 }
 
 /** One home section with its visibility, in display order. */
