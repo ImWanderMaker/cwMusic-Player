@@ -13,9 +13,8 @@ enum class HomeSection(
     /** Korean title; UI should prefer [titleRes] (spec section 1). */
     val title: String,
     @StringRes val titleRes: Int,
-    val albumListType: AlbumListType? = null,
+    val albumListType: AlbumListType,
 ) {
-    SMART("스마트 추천", R.string.home_smart_mix),
     NEWEST("최근 추가", R.string.home_section_newest, AlbumListType.NEWEST),
     RECENT("최근 재생", R.string.home_section_recent, AlbumListType.RECENT),
     FREQUENT("최다 재생", R.string.home_section_frequent, AlbumListType.FREQUENT),
@@ -31,12 +30,16 @@ data class HomeSectionConfig(
 
 fun defaultHomeSections(): List<HomeSectionConfig> =
     HomeSection.entries.map { section ->
+        // The four phase-2 sections are on by default; the starred
+        // section is opt-in from settings.
         HomeSectionConfig(section, visible = section != HomeSection.STARRED)
     }
 
 /**
  * Serializes as `NEWEST:1,RECENT:0,...` in display order.
- * Preserve the user's order. Older builds displayed SMART above all sections.
+ * Unknown names are dropped on parse and sections missing from a
+ * stored value (e.g. added in a later version) are appended
+ * visible at the end, so an old setting never loses a section.
  */
 fun serializeHomeSections(config: List<HomeSectionConfig>): String =
     config.joinToString(",") { entry ->
@@ -61,9 +64,6 @@ fun parseHomeSections(raw: String?): List<HomeSectionConfig> {
                 visible = pieces.getOrNull(1) != "0",
             )
         }
-    }
-    if (parsed.none { it.section == HomeSection.SMART }) {
-        parsed.add(0, HomeSectionConfig(HomeSection.SMART))
     }
     HomeSection.entries.forEach { section ->
         if (parsed.none { it.section == section }) {

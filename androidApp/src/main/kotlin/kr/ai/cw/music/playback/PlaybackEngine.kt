@@ -87,22 +87,7 @@ class PlaybackController(context: Context) {
         private set
     var currentIndex: Int by mutableIntStateOf(-1)
         private set
-    private val listenClock = kr.ai.cw.music.shared.model.ListenClock {
-        android.os.SystemClock.elapsedRealtime()
-    }
-    var playSequence by mutableLongStateOf(0L)
-        private set
-
-    fun claimListen(sequence: Long, duration: Long): Boolean =
-        sequence == playSequence && listenClock.claim(duration)
-
     var isPlaying: Boolean by mutableStateOf(false)
-        private set
-
-    private fun updatePlaying(active: Boolean) {
-        listenClock.setPlaying(active)
-        isPlaying = active
-    }
 
     /** True when the queue played to its end (spec 3.2). */
     var isEnded: Boolean by mutableStateOf(false)
@@ -174,7 +159,7 @@ class PlaybackController(context: Context) {
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) {
-            updatePlaying(playing)
+            isPlaying = playing
             if (playing) {
                 isRestoredPaused = false
                 currentTrack?.let {
@@ -185,8 +170,6 @@ class PlaybackController(context: Context) {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             syncFromPlayer()
-            playSequence++
-            listenClock.reset(isPlaying)
             positionMs = 0L
         }
 
@@ -273,7 +256,7 @@ class PlaybackController(context: Context) {
         val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
         queue = items.map { mediaItemToTrack(it) }
         currentIndex = if (items.isEmpty()) -1 else player.currentMediaItemIndex
-        updatePlaying(player.isPlaying)
+        isPlaying = player.isPlaying
         if (shuffleMode != ShuffleMode.SMART) {
             shuffleEnabled = player.shuffleModeEnabled
             shuffleMode = if (shuffleEnabled) {
@@ -435,7 +418,7 @@ class PlaybackController(context: Context) {
         val startPosition = positionMs.coerceAtLeast(0L)
         queue = tracks
         currentIndex = start
-        updatePlaying(false)
+        isPlaying = false
         isRestoredPaused = true
         this.positionMs = startPosition
         durationMs = tracks[start].durationSeconds?.times(1000L) ?: 0L
@@ -647,7 +630,18 @@ class PlaybackController(context: Context) {
      * buttons; drag uses [moveInQueueTo]). No-op at the edges.
      */
     fun moveInQueue(index: Int, delta: Int) {
-        moveInQueueTo(index, index + delta)
+        val target = index + delta
+        if (index !in queue.indices || target !in queue.indices) return
+        isRestoredPaused = false
+        queue = queue.toMutableList().apply {
+            add(target, removeAt(index))
+        }
+        currentIndex = when (currentIndex) {
+            index -> target
+            target -> index
+            else -> currentIndex
+        }
+        withController { player -> player.moveMediaItem(index, target) }
     }
 
     /** Clears the whole queue and stops playback (spec UI-07). */
@@ -710,15 +704,23 @@ class PlaybackController(context: Context) {
             return
         }
         isRestoredPaused = false
-        // Follow the actual queue entry, including when identical IDs cross.
+        val currentId = currentTrack?.id
+        val currentOccurrence = queue
+            .take(currentIndex + 1).count { it.id == currentId }
         queue = queue.toMutableList().apply {
             add(to, removeAt(from))
         }
-        currentIndex = when {
-            currentIndex == from -> to
-            from < currentIndex && currentIndex <= to -> currentIndex - 1
-            to <= currentIndex && currentIndex < from -> currentIndex + 1
-            else -> currentIndex
+        if (currentId != null) {
+            var seen = 0
+            val index = queue.indexOfFirst { track ->
+                if (track.id == currentId) {
+                    seen++
+                    seen == currentOccurrence
+                } else {
+                    false
+                }
+            }
+            if (index >= 0) currentIndex = index
         }
         withController { player -> player.moveMediaItem(from, to) }
     }
@@ -902,7 +904,7 @@ class PlaybackController(context: Context) {
         shuffleEnabled = false
         queue = emptyList()
         currentIndex = -1
-        updatePlaying(false)
+        isPlaying = false
         positionMs = 0L
         durationMs = 0L
         withController { player ->

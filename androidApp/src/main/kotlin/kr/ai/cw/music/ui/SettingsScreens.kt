@@ -1,16 +1,5 @@
 package kr.ai.cw.music.ui
 
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.zIndex
-
 import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import kr.ai.cw.music.R
@@ -306,9 +295,11 @@ fun SettingsScreen(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PlayerBackButton {
-                if (category != null) category = null else onBack()
-            }
+            TextButton(
+                onClick = {
+                    if (category != null) category = null else onBack()
+                },
+            ) { Text(stringResource(R.string.common_back)) }
             val headerCategory = category
             Text(
                 text = if (headerCategory != null) {
@@ -323,8 +314,15 @@ fun SettingsScreen(
         Box(modifier = Modifier.weight(1f)) {
         when (category) {
             null -> Column(modifier = Modifier.fillMaxSize()) {
-                MusicSearchField(query, { query = it }, R.string.settings_search_label,
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text(stringResource(R.string.settings_search_label)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
                 val needle = query.trim().lowercase()
                 val visible = SettingsCategory.entries.filter { item ->
                     // Developer options hidden until enabled (9.6),
@@ -626,111 +624,80 @@ private fun CategoryResetButton(
     ) { Text(stringResource(R.string.settings_reset_category_button)) }
 }
 
-@Composable
-internal fun SettingsSectionTitle(title: String) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)
-            .background(colors.primary.copy(alpha = .10f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(4.dp, 18.dp).background(colors.primary, CircleShape))
-        Text(title, Modifier.padding(start = 10.dp), color = colors.onSurface,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-    }
-}
-
+/**
+ * Home sections (spec category 10, phase 8): show/hide and
+ * reorder with up/down buttons; applied immediately.
+ */
 @Composable
 private fun HomeSettings(
     homeSections: List<HomeSectionConfig>,
     onHomeSectionsChange: (List<HomeSectionConfig>) -> Unit,
 ) {
-    val scroll = rememberScrollState()
-    var from by remember { mutableStateOf(-1) }
-    var delta by remember { mutableStateOf(0f) }
-    var startScroll by remember { mutableStateOf(0) }
-    val heights = remember { mutableStateMapOf<String, Int>() }
-    var header by remember { mutableStateOf(0) }
-    fun heightOf(i: Int) = homeSections.getOrNull(i)?.let { heights[it.section.name] } ?: 0
-    fun top(i: Int) = header + (0 until i).sumOf { heightOf(it) }
-    fun move(i: Int, j: Int): Boolean {
-        if (i !in homeSections.indices || j !in homeSections.indices || i == j) return false
-        onHomeSectionsChange(homeSections.toMutableList().apply { add(j, removeAt(i)) })
-        return true
-    }
-    val shift = if (from >= 0) delta + scroll.value - startScroll else 0f
-    val rowHeight = heightOf(from)
-    val center = top(from) + shift + rowHeight / 2f
-    val to = if (from < 0) -1 else homeSections.indices.firstOrNull {
-        center < top(it + 1)
-    } ?: homeSections.lastIndex
-    LaunchedEffect(from) {
-        if (from < 0) return@LaunchedEffect
-        while (true) {
-            val y = top(from) + delta - startScroll + (heightOf(from)) / 2f
-            val edge = (heightOf(from)) * .65f
-            when {
-                y < edge -> scroll.scrollBy(-edge / 8)
-                y > scroll.viewportSize - edge -> scroll.scrollBy(edge / 8)
-            }
-            kotlinx.coroutines.delay(16)
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "home-title") {
+            SectionTitle(stringResource(R.string.settings_home_section_title))
         }
-    }
-    val up = stringResource(R.string.a11y_move_up)
-    val down = stringResource(R.string.a11y_move_down)
-    Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-        Column(Modifier.onSizeChanged { header = it.height }) {
-            SettingsSectionTitle(stringResource(R.string.settings_home_section_title))
-            Text(stringResource(R.string.settings_home_section_note),
+        item(key = "home-note") {
+            Text(
+                text = stringResource(R.string.settings_home_section_note),
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
-        homeSections.forEachIndexed { i, entry ->
-            key(entry.section) {
-                val lifted = from == i
-                val offset = when {
-                    lifted -> shift
-                    from < 0 -> 0f
-                    i > from && i <= to -> -rowHeight.toFloat()
-                    i < from && i >= to -> rowHeight.toFloat()
-                    else -> 0f
-                }
-                Row(
-                    Modifier.fillMaxWidth().onSizeChanged { heights[entry.section.name] = it.height }
-                        .zIndex(if (lifted) 1f else 0f)
-                        .graphicsLayer { translationY = offset }
-                        .background(if (lifted) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(stringResource(entry.section.titleRes), Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium)
-                    Box(Modifier.semantics {
-                        customActions = buildList {
-                            if (i > 0) add(CustomAccessibilityAction(up) { move(i, i - 1) })
-                            if (i < homeSections.lastIndex) add(CustomAccessibilityAction(down) { move(i, i + 1) })
-                        }
-                    }) {
-                        DragHandle(lifted, {}, { distance, _ ->
-                            if (from < 0) {
-                                startScroll = scroll.value
-                                from = i
-                            }
-                            delta = distance
-                        }, {
-                            move(from, to)
-                            from = -1
-                            delta = 0f
-                        })
-                    }
-                    Switch(checked = entry.visible, onCheckedChange = { visible ->
-                        onHomeSectionsChange(homeSections.map {
-                            if (it.section == entry.section) it.copy(visible = visible) else it
-                        })
-                    })
-                }
+        items(homeSections, key = { it.section.name }) { entry ->
+            val index = homeSections.indexOf(entry)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(entry.section.titleRes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                val moveUpLabel = stringResource(R.string.a11y_move_up)
+                val moveDownLabel =
+                    stringResource(R.string.a11y_move_down)
+                TextButton(
+                    enabled = index > 0,
+                    modifier = Modifier.semantics {
+                        contentDescription = moveUpLabel
+                    },
+                    onClick = {
+                        val updated = homeSections.toMutableList()
+                        updated.removeAt(index)
+                        updated.add(index - 1, entry)
+                        onHomeSectionsChange(updated)
+                    },
+                ) { Text("↑") }
+                TextButton(
+                    enabled = index < homeSections.lastIndex,
+                    modifier = Modifier.semantics {
+                        contentDescription = moveDownLabel
+                    },
+                    onClick = {
+                        val updated = homeSections.toMutableList()
+                        updated.removeAt(index)
+                        updated.add(index + 1, entry)
+                        onHomeSectionsChange(updated)
+                    },
+                ) { Text("↓") }
+                Switch(
+                    checked = entry.visible,
+                    onCheckedChange = { visible ->
+                        onHomeSectionsChange(
+                            homeSections.map {
+                                if (it.section == entry.section) {
+                                    it.copy(visible = visible)
+                                } else {
+                                    it
+                                }
+                            },
+                        )
+                    },
+                )
             }
         }
     }
@@ -757,7 +724,7 @@ private fun LyricsSettings(
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
     ) {
-        SettingsSectionTitle(stringResource(R.string.settings_lyrics_title))
+        SectionTitle(stringResource(R.string.settings_lyrics_title))
         Text(
             text = stringResource(
                 R.string.settings_lyrics_font_size_title,
@@ -892,7 +859,7 @@ private fun DeveloperSettings(
     }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "dev-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_dev_title))
+            SectionTitle(stringResource(R.string.settings_dev_title))
         }
         item(key = "dev-log-toggle") {
             Row(
@@ -920,7 +887,7 @@ private fun DeveloperSettings(
             }
         }
         item(key = "dev-diagnostics-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_dev_diagnostics_title))
+            SectionTitle(stringResource(R.string.settings_dev_diagnostics_title))
         }
         item(key = "dev-diagnostics") {
             Text(
@@ -1014,7 +981,7 @@ private fun AccountSettings(
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "account-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_account_title))
+            SectionTitle(stringResource(R.string.settings_account_title))
         }
         items(accounts, key = { it.id }) { account ->
             val isActive = account.id == activeAccount.id
@@ -1166,7 +1133,7 @@ private fun QualitySettings(
     )
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "quality-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_quality_title))
+            SectionTitle(stringResource(R.string.settings_quality_title))
         }
         item(key = "quality-network") {
             Text(
@@ -1187,7 +1154,7 @@ private fun QualitySettings(
             )
         }
         item(key = "wifi-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_quality_wifi))
+            SectionTitle(stringResource(R.string.settings_quality_wifi))
         }
         items(options, key = { "wifi-$it" }) { kbps ->
             QualityOptionRow(
@@ -1198,7 +1165,7 @@ private fun QualitySettings(
             ) { onWifiQualityChange(kbps) }
         }
         item(key = "mobile-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_quality_mobile))
+            SectionTitle(stringResource(R.string.settings_quality_mobile))
         }
         items(options, key = { "mobile-$it" }) { kbps ->
             QualityOptionRow(
@@ -1209,7 +1176,7 @@ private fun QualitySettings(
             ) { onMobileQualityChange(kbps) }
         }
         item(key = "roaming-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_quality_roaming))
+            SectionTitle(stringResource(R.string.settings_quality_roaming))
         }
         items(
             listOf(
@@ -1362,7 +1329,7 @@ private fun OfflineSettings(
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         if (showOfflineSection) {
         item(key = "offline-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_offline_title))
+            SectionTitle(stringResource(R.string.settings_offline_title))
         }
         item(key = "offline-toggle") {
             Row(
@@ -1389,7 +1356,7 @@ private fun OfflineSettings(
             }
         }
         item(key = "failure-title") {
-            SettingsSectionTitle(
+            SectionTitle(
                 stringResource(R.string.settings_offline_failure_title),
             )
         }
@@ -1425,7 +1392,7 @@ private fun OfflineSettings(
         }
         if (showDownloadSection) {
         item(key = "location-title") {
-            SettingsSectionTitle(
+            SectionTitle(
                 stringResource(R.string.settings_download_location_title),
             )
         }
@@ -1519,7 +1486,7 @@ private fun OfflineSettings(
             }
         }
         item(key = "download-network-title") {
-            SettingsSectionTitle(
+            SectionTitle(
                 stringResource(
                     R.string.settings_download_network_title,
                 ),
@@ -1568,7 +1535,7 @@ private fun OfflineSettings(
             }
         }
         item(key = "concurrent-title") {
-            SettingsSectionTitle(
+            SectionTitle(
                 stringResource(
                     R.string.settings_concurrent_downloads_title,
                 ),
@@ -1648,7 +1615,7 @@ private fun StorageSettings(
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "cache-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_cache_title))
+            SectionTitle(stringResource(R.string.settings_cache_title))
         }
         item(key = "cache-toggle") {
             Row(
@@ -1682,7 +1649,7 @@ private fun StorageSettings(
             )
         }
         item(key = "cache-limit-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_cache_limit_title))
+            SectionTitle(stringResource(R.string.settings_cache_limit_title))
         }
         items(listOf(1, 2, 5, 10, 20, 50), key = { "cache-limit-$it" }) { gb ->
             Row(
@@ -1740,7 +1707,7 @@ private fun StorageSettings(
                         )
                     }
                 }
-                SettingsSectionTitle(
+                SectionTitle(
                     stringResource(R.string.settings_cache_custom_title),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1869,7 +1836,7 @@ private fun BackupSettings(
     }
 
     Column {
-        SettingsSectionTitle(stringResource(R.string.settings_backup_title))
+        SectionTitle(stringResource(R.string.settings_backup_title))
         Text(
             text = stringResource(R.string.settings_backup_note),
             style = MaterialTheme.typography.bodySmall,
@@ -1923,7 +1890,7 @@ private fun AppInfoSettings(
         stringResource(R.string.settings_info_dev_enabled)
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "info-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_info_title))
+            SectionTitle(stringResource(R.string.settings_info_title))
         }
         item(key = "info-version") {
             Column(
@@ -1979,7 +1946,7 @@ private fun AppInfoSettings(
                 },
             )
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                SettingsSectionTitle(
+                SectionTitle(
                     stringResource(R.string.settings_info_update_title),
                 )
                 Text(
@@ -2089,7 +2056,7 @@ private fun AppInfoSettings(
             ) { Text(stringResource(R.string.settings_info_github_button)) }
         }
         item(key = "info-license-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_info_license_title))
+            SectionTitle(stringResource(R.string.settings_info_license_title))
         }
         item(key = "info-license") {
             Text(
@@ -2163,7 +2130,7 @@ private fun ThemeSettings(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        SettingsSectionTitle(stringResource(R.string.settings_theme_title))
+        SectionTitle(stringResource(R.string.settings_theme_title))
         listOf(
             ThemeMode.BLACK to blackLabel,
             ThemeMode.WHITE to whiteLabel,
@@ -2187,7 +2154,7 @@ private fun ThemeSettings(
                 )
             }
         }
-        SettingsSectionTitle(stringResource(R.string.settings_accent_title))
+        SectionTitle(stringResource(R.string.settings_accent_title))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2269,7 +2236,7 @@ private fun ThemeSettings(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
 
-        SettingsSectionTitle(stringResource(R.string.settings_start_screen_title))
+        SectionTitle(stringResource(R.string.settings_start_screen_title))
         listOf(
             StartScreen.LAST to R.string.settings_start_last,
             StartScreen.HOME to R.string.tab_home,
@@ -2297,7 +2264,7 @@ private fun ThemeSettings(
             }
         }
 
-        SettingsSectionTitle(stringResource(R.string.settings_orientation_title))
+        SectionTitle(stringResource(R.string.settings_orientation_title))
         listOf(
             OrientationLock.AUTO to R.string.settings_orientation_auto,
             OrientationLock.PORTRAIT to
@@ -2548,7 +2515,7 @@ private fun AudioEffectSettings(
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "eq-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_eq_title))
+            SectionTitle(stringResource(R.string.settings_eq_title))
         }
         item(key = "eq-toggle") {
             Row(
@@ -2580,7 +2547,7 @@ private fun AudioEffectSettings(
             }
         }
         item(key = "eq-presets-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_eq_presets_title))
+            SectionTitle(stringResource(R.string.settings_eq_presets_title))
         }
         items(EQ_BUILT_IN_PRESETS, key = { "builtin-" + it.first }) { preset ->
             Row(
@@ -2655,7 +2622,7 @@ private fun AudioEffectSettings(
             ) { Text(stringResource(R.string.settings_eq_save_current_button)) }
         }
         item(key = "eq-bands-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_eq_bands_title))
+            SectionTitle(stringResource(R.string.settings_eq_bands_title))
         }
         items(
             EQ_BAND_FREQUENCIES_HZ.indices.toList(),
@@ -2738,7 +2705,7 @@ private fun AudioEffectSettings(
             }
         }
         item(key = "eq-device-title") {
-            SettingsSectionTitle(
+            SectionTitle(
                 stringResource(R.string.settings_eq_device_title),
             )
         }
@@ -2813,7 +2780,7 @@ private fun AudioEffectSettings(
             }
         }
         item(key = "rg-title") {
-            SettingsSectionTitle(stringResource(R.string.settings_rg_title))
+            SectionTitle(stringResource(R.string.settings_rg_title))
         }
         item(key = "rg-note") {
             Text(

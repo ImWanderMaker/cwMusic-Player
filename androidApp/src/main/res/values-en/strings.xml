@@ -185,9 +185,9 @@
     <string name="settings_reset_title">Reset to defaults</string>
     <string name="settings_reset_confirm">Reset %1$s settings to defaults? Accounts, downloaded files and server data will not be deleted.</string>
     <string name="settings_reset_button">Reset</string>
-    <string name="settings_reset_category_button">Reset this setting to defaults</string>
+    <string name="settings_reset_category_button">Reset this category to defaults</string>
     <string name="settings_home_section_title">Home sections</string>
-    <string name="settings_home_section_note">Drag the handle to reorder sections. Use the switches to show or hide them.</string>
+    <string name="settings_home_section_note">Choose which sections to show and their order. Changes apply to Home right away.</string>
     <string name="settings_lyrics_title">Lyrics</string>
     <string name="settings_lyrics_external_title">External lyrics search</string>
     <string name="settings_lyrics_external_note">When the server has no synced lyrics, search LRCLIB. Only the track title, artist, album and duration are sent; no account information is sent. Results are cached on this device only for 30 days. Turning this off also hides cached external lyrics.</string>
@@ -281,7 +281,7 @@
     <string name="settings_eq_preset_classical">Classical</string>
     <string name="settings_eq_preset_pop">Pop</string>
     <string name="settings_rg_title">ReplayGain</string>
-    <string name="settings_rg_note">Off by default. Automatic uses album gain for sequential album playback and track gain otherwise. Without gain data, the original volume is preserved.</string>
+    <string name="settings_rg_note">Automatic is the default. Sequential album playback is matched per album; otherwise volume is matched per track. If no information is available, tracks play at their original volume.</string>
     <string name="settings_rg_auto">Automatic</string>
     <string name="settings_rg_track">Track</string>
     <string name="settings_rg_album">Album</string>
@@ -667,7 +667,7 @@
     <string name="settings_multi_linked">Linked mode</string>
     <string name="settings_multi_independent">Independent mode</string>
     <string name="settings_multi_server_title">Connect server address</string>
-    <string name="settings_multi_server_note">For a self-hosted connect server with a generic Navidrome server. cwMusic applies its own automatically.</string>
+    <string name="settings_multi_server_note">For a self-hosted connect server with a generic Navidrome server. cw Music applies its own automatically.</string>
     <string name="settings_multi_server_hint">https://connect.example.com</string>
     <string name="settings_multi_device_name_title">This device\'s name</string>
     <string name="settings_multi_device_name_hint">Device name</string>
@@ -778,24 +778,4 @@
     <string name="settings_library_stats_top_genre">Genre share: %1$s</string>
     <string name="settings_library_stats_top_track">Most played track: %1$s (%2$d plays)</string>
     <string name="settings_library_stats_favorites">%1$d favorite tracks · %2$d rated tracks</string>
-    <string name="shuffle_smart_short">Smart</string>
-    <string name="a11y_nav_back">Back</string>
-    <string name="lyrics_exit_fullscreen">Exit full screen</string>
-    <string name="downloads_actions">Manage downloads</string>
-    <string name="downloads_group_by">Group by</string>
-    <string name="downloads_free_short">%1$s free</string>
-    <string name="downloads_search_short">Search</string>
-    <string name="player_extras_open">Expand playback controls</string>
-    <string name="player_extras_close">Collapse playback controls</string>
-    <string name="home_smart_mix">Smart recommendations</string>
-    <string name="home_stat_tracks">Tracks</string>
-    <string name="home_stat_albums">Albums</string>
-    <string name="home_stat_artists">Artists</string>
-    <string name="home_stat_folders">Folders</string>
-    <string name="home_stat_size">Total size</string>
-    <string name="home_stat_duration">Duration</string>
-    <string name="home_stat_hours">%1$d h</string>
-    <string name="home_stat_minutes">%1$d min</string>
-    <string name="home_last_sync">Last synced library</string>
-    <string name="home_empty_starred">No favorite albums yet.</string>
 </resources>

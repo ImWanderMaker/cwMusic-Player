@@ -102,43 +102,6 @@ class LibrarySyncStore(context: Context) :
         }
     }
 
-    // Read one payload at a time. Never retain the whole library for the home screen.
-    internal fun homeSnapshot(scope: String): HomeSnapshot {
-        val counts = status(scope)
-        val sample = ArrayList<Track>(180)
-        val recent = ArrayList<Track>(6)
-        val folders = hashSetOf<String>()
-        var bytes: Long? = 0
-        var seconds: Long? = 0
-        var knownPaths = true
-        var seen = 0
-        readableDatabase.query("track", arrayOf("payload"), "scope=?", arrayOf(scope),
-            null, null, null).use { cursor ->
-            while (cursor.moveToNext()) {
-                val track = decodeTrack(JSONObject(cursor.getString(0))) ?: continue
-                seen++
-                bytes = track.sizeBytes?.let { n -> bytes?.plus(n) }
-                seconds = track.durationSeconds?.let { n -> seconds?.plus(n) }
-                val path = track.libraryPath?.replace('\\', '/')
-                if (path.isNullOrBlank()) knownPaths = false
-                else folders.add(path.substringBeforeLast('/', ""))
-                if (!track.played.isNullOrBlank()) {
-                    recent.add(track)
-                    recent.sortByDescending { it.played }
-                    if (recent.size > 5) recent.removeAt(5)
-                }
-                if (sample.size < 180) sample.add(track)
-                else {
-                    val slot = kotlin.random.Random.nextInt(seen)
-                    if (slot < sample.size) sample[slot] = track
-                }
-            }
-        }
-        val complete = counts.lastSyncMs > 0 && seen == counts.trackCount
-        return HomeSnapshot(counts, if (complete && knownPaths) folders.size else null,
-            bytes.takeIf { complete }, seconds.takeIf { complete }, sample, recent.reversed())
-    }
-
     fun hasData(scope: String): Boolean = status(scope).trackCount > 0 ||
         status(scope).albumCount > 0
 
@@ -503,7 +466,6 @@ private fun encodeTrack(track: Track): JSONObject = JSONObject().apply {
     putOrNull("channelCount", track.channelCount)
     putOrNull("bpm", track.bpm); putOrNull("composer", track.composer)
     putOrNull("created", track.created); putOrNull("played", track.played)
-    putOrNull("libraryPath", track.libraryPath)
 }
 
 private fun decodeTrack(obj: JSONObject): Track? {
@@ -540,7 +502,6 @@ private fun decodeTrack(obj: JSONObject): Track? {
         composer = obj.stringOrNull("composer"),
         created = obj.stringOrNull("created"),
         played = obj.stringOrNull("played"),
-        libraryPath = obj.stringOrNull("libraryPath"),
     )
 }
 
@@ -625,12 +586,3 @@ private fun decodePlaylist(obj: JSONObject): Playlist? {
         readOnly = obj.optBoolean("readOnly"),
     )
 }
-
-internal data class HomeSnapshot(
-    val counts: LibrarySyncStatus,
-    val folderCount: Int?,
-    val bytes: Long?,
-    val seconds: Long?,
-    val sample: List<Track>,
-    val recent: List<Track>,
-)

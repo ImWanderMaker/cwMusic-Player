@@ -130,7 +130,6 @@ internal fun buildDownloadUrl(
 ): String {
     val params = linkedMapOf<String, String>()
     params["id"] = trackId
-    params["format"] = "raw"
     params.putAll(authParameters(credentials, salt))
     val query = params.entries.joinToString("&") { (k, v) -> "$k=${urlEncode(v)}" }
     return "${server.baseUrl.trimEnd('/')}/rest/download.view?$query"
@@ -311,7 +310,6 @@ internal fun parseTrack(obj: JsonObject): Track? {
         composer = obj.str("composer"),
         created = obj.str("created"),
         played = obj.str("played"),
-        libraryPath = obj.str("path"),
     )
 }
 

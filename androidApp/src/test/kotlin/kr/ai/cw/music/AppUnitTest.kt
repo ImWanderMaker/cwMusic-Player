@@ -15,20 +15,6 @@ class AppUnitTest {
 
 class Phase8UnitTest {
     @org.junit.Test
-    fun defaultsAndCustomHomeOrder() {
-        val old = kr.ai.cw.music.data.parseHomeSections("STARRED:1,RANDOM:0")
-        org.junit.Assert.assertEquals("SMART", old.first().section.name)
-        org.junit.Assert.assertTrue(old.first().visible)
-        org.junit.Assert.assertTrue(old[1].visible)
-        val saved = kr.ai.cw.music.data.parseHomeSections("RANDOM:1,SMART:0,STARRED:0")
-        org.junit.Assert.assertEquals("SMART", saved[1].section.name)
-        org.junit.Assert.assertFalse(saved[1].visible)
-        org.junit.Assert.assertEquals(saved, kr.ai.cw.music.data.parseHomeSections(
-            kr.ai.cw.music.data.serializeHomeSections(saved)))
-        org.junit.Assert.assertEquals("OFF", kr.ai.cw.music.data.AudioSettings().replayGainMode.name)
-    }
-
-    @org.junit.Test
     fun homeSectionsRoundTrip() {
         val config = listOf(
             kr.ai.cw.music.data.HomeSectionConfig(
@@ -43,9 +29,9 @@ class Phase8UnitTest {
         )
         // Order/visibility kept; missing sections appended.
         org.junit.Assert.assertEquals(
-            kr.ai.cw.music.data.HomeSection.RANDOM, parsed[1].section,
+            kr.ai.cw.music.data.HomeSection.RANDOM, parsed[0].section,
         )
-        org.junit.Assert.assertEquals(false, parsed[2].visible)
+        org.junit.Assert.assertEquals(false, parsed[1].visible)
         org.junit.Assert.assertEquals(
             kr.ai.cw.music.data.HomeSection.entries.size, parsed.size,
         )
@@ -328,23 +314,5 @@ class FinalAuditUnitTest {
         org.junit.Assert.assertTrue(
             kr.ai.cw.music.data.AppErrorCode.RATE_LIMITED.retryable,
         )
-    }
-}
-
-class HomeAndReorderTest {
-    @Test fun crossingRequiresMoreThanHalfOfTheActualNeighbour() {
-        assertEquals(false, kr.ai.cw.music.ui.crossedRow(52f, 100))
-        assertEquals(true, kr.ai.cw.music.ui.crossedRow(-60f, 100))
-        assertEquals(false, kr.ai.cw.music.ui.crossedRow(-60f, 140))
-        assertEquals(false, kr.ai.cw.music.ui.crossedRow(100f, 0))
-    }
-
-    @Test fun fiveUniqueSuggestionsWithoutTheSeed() {
-        val candidates = (0..8).map { kr.ai.cw.music.shared.model.Track("$it", "Song $it") }
-        val mix = kr.ai.cw.music.data.selectAutoTracks(
-            listOf(candidates.first()), candidates + candidates, setOf("0"), count = 5,
-        )
-        assertEquals(5, mix.distinctBy { it.id }.size)
-        assertEquals(false, mix.any { it.id == "0" })
     }
 }

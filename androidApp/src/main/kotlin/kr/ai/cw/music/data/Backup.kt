@@ -193,7 +193,7 @@ object Backup {
                     ServerKind.GENERIC_NAVIDROME
                 }
                 val label = if (kind == ServerKind.CW_MUSIC) {
-                    kr.ai.cw.music.shared.model.MusicServer.CW_MUSIC_NAME
+                    "cw Music"
                 } else {
                     name
                 }

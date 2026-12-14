@@ -444,10 +444,11 @@ class DownloadManager(context: Context) {
                             // segment. Files of a different
                             // server register when that server
                             // is active, not under this one.
-                            // Keep pre-rename MediaStore files discoverable for the built-in server.
-                            val legacy = server.kind == kr.ai.cw.music.shared.model.ServerKind.CW_MUSIC &&
-                                rest[0].equals("cw Music", ignoreCase = true)
-                            if (!legacy && !rest[0].equals(sanitizePathPart(server.name), ignoreCase = true)) {
+                            if (!rest[0].equals(
+                                    sanitizePathPart(server.name),
+                                    ignoreCase = true,
+                                )
+                            ) {
                                 continue
                             }
                             folderArtist = rest[rest.size - 2]
@@ -1199,33 +1200,13 @@ class DownloadManager(context: Context) {
             try {
                 val code = connection.responseCode
                 val append = alreadyHave > 0L && code == 206
-                val mime = connection.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-                if (mime.startsWith("text/") || mime == "application/json" ||
-                    mime == "application/xml" || mime.endsWith("+json") || mime.endsWith("+xml")
-                ) {
-                    throw IllegalStateException("음원 대신 서버 오류 응답을 받았습니다.")
-                }
-                if (code != 200 && code != 206) {
+                if (code !in 200..299) {
                     throw IllegalStateException(
                         "서버가 다운로드를 거부했습니다. ($code)",
                     )
                 }
                 val remaining = connection.contentLengthLong
-                val rangeTotal = if (code == 206) {
-                    val range = Regex("""bytes (\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
-                        .matchEntire(connection.getHeaderField("Content-Range").orEmpty().trim())
-                    val start = range?.groupValues?.get(1)?.toLongOrNull()
-                    val end = range?.groupValues?.get(2)?.toLongOrNull()
-                    val length = range?.groupValues?.get(3)?.toLongOrNull()
-                    if (start != alreadyHave || end == null || length == null ||
-                        end < alreadyHave || end >= length ||
-                        (remaining >= 0 && remaining != end - alreadyHave + 1)
-                    ) {
-                        throw IllegalStateException("이어받기 응답 범위가 일치하지 않습니다.")
-                    }
-                    length
-                } else null
-                total = rangeTotal ?: when {
+                total = when {
                     append && remaining > 0L -> alreadyHave + remaining
                     remaining > 0L -> remaining
                     else -> track.sizeBytes ?: -1L
@@ -1450,8 +1431,8 @@ class DownloadManager(context: Context) {
     /**
      * Shared path (spec 4.1):
      * Music/cwMusic/{서버명}/{앨범 아티스트}/{앨범명}, album
-     * artist falling back to track artist. For the cwMusic
-     * server this reads Music/cwMusic/cwMusic/... — app
+     * artist falling back to track artist. For the cw Music
+     * server this reads Music/cwMusic/cw Music/... — app
      * folder plus server-name folder, as specified, not a
      * duplication. Server-less files written by one build
      * are still recognised by [scanSharedDownloads].
@@ -2064,11 +2045,11 @@ class SettingsStore(context: Context) {
     var themeMode: ThemeMode
         get() = try {
             ThemeMode.valueOf(
-                prefs.getString(KEY_THEME, ThemeMode.BLACK.name)
-                    ?: ThemeMode.BLACK.name,
+                prefs.getString(KEY_THEME, ThemeMode.SYSTEM.name)
+                    ?: ThemeMode.SYSTEM.name,
             )
         } catch (e: IllegalArgumentException) {
-            ThemeMode.BLACK
+            ThemeMode.SYSTEM
         }
         set(value) {
             prefs.edit().putString(KEY_THEME, value.name).apply()
@@ -2142,11 +2123,11 @@ class SettingsStore(context: Context) {
             }
             val mode = try {
                 ReplayGainMode.valueOf(
-                    prefs.getString(KEY_REPLAY_GAIN, ReplayGainMode.OFF.name)
-                        ?: ReplayGainMode.OFF.name,
+                    prefs.getString(KEY_REPLAY_GAIN, ReplayGainMode.AUTO.name)
+                        ?: ReplayGainMode.AUTO.name,
                 )
             } catch (e: IllegalArgumentException) {
-                ReplayGainMode.OFF
+                ReplayGainMode.AUTO
             }
             return AudioSettings(
                 eq = EqSettings(

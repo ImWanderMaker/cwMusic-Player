@@ -1,9 +1,5 @@
 package kr.ai.cw.music.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-
 import kr.ai.cw.music.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.horizontalScroll
@@ -148,41 +144,7 @@ fun DownloadsScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        var manage by remember { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.downloads_title), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.downloads_summary, completedAll.size,
-                        formatBytes(completedAll.sumOf { it.sizeBytes })) + " · " +
-                        stringResource(R.string.downloads_free_short, formatBytes(downloads.freeSpaceBytes().coerceAtLeast(0L))),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Box {
-                DeckButton(Mark.More, stringResource(R.string.downloads_actions)) { manage = true }
-                DropdownMenu(expanded = manage, onDismissRequest = { manage = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.downloads_pause_all)) },
-                        onClick = { manage = false; downloads.pauseAll(session.server) })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.downloads_resume_all)) },
-                        onClick = { manage = false; downloads.resumeAll(session.server) })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.downloads_verify_button)) },
-                        onClick = {
-                            manage = false
-                            val removed = downloads.verifyExternalDeletions()
-                            onRescanDownloads()
-                            verifyMessage = verifiedTemplate.format(removed)
-                        })
-                    if (completedAll.isNotEmpty()) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.downloads_delete_all),
-                            color = MaterialTheme.colorScheme.error) },
-                            onClick = { manage = false; confirmDeleteAll = true })
-                    }
-                }
-            }
-        }
+        SectionTitle(stringResource(R.string.downloads_title))
         if (offlineMode) {
             Text(
                 text = stringResource(R.string.downloads_offline_note),
@@ -191,7 +153,21 @@ fun DownloadsScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-
+        Text(
+            text = stringResource(
+                R.string.downloads_summary,
+                completedAll.size,
+                formatBytes(completedAll.sumOf { it.sizeBytes }),
+            ) + " · " + stringResource(
+                R.string.downloads_storage_usage,
+                formatBytes(completedAll.sumOf { it.sizeBytes }),
+                formatBytes(
+                    downloads.freeSpaceBytes().coerceAtLeast(0L),
+                ),
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -223,7 +199,34 @@ fun DownloadsScreen(
                 selected = tab == DownloadTab.FAILED,
             ) { tab = DownloadTab.FAILED }
         }
-
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp),
+        ) {
+            TextButton(onClick = { downloads.pauseAll(session.server) }) {
+                Text(stringResource(R.string.downloads_pause_all))
+            }
+            TextButton(onClick = { downloads.resumeAll(session.server) }) {
+                Text(stringResource(R.string.downloads_resume_all))
+            }
+            TextButton(
+                onClick = {
+                    val removed = downloads.verifyExternalDeletions()
+                    // Also re-recognise shared-folder files
+                    // that are not registered yet.
+                    onRescanDownloads()
+                    verifyMessage =
+                        verifiedTemplate.format(removed)
+                },
+            ) { Text(stringResource(R.string.downloads_verify_button)) }
+            if (completedAll.isNotEmpty()) {
+                TextButton(onClick = { confirmDeleteAll = true }) {
+                    Text(stringResource(R.string.downloads_delete_all))
+                }
+            }
+        }
         verifyMessage?.let { message ->
             Text(
                 text = message,
@@ -234,51 +237,82 @@ fun DownloadsScreen(
 
         when (tab) {
             DownloadTab.COMPLETED -> {
-                val sorts = listOf(
-                    DownloadSort.TITLE to R.string.downloads_sort_title,
-                    DownloadSort.ARTIST to R.string.downloads_sort_artist,
-                    DownloadSort.ALBUM to R.string.downloads_sort_album,
-                    DownloadSort.DATE to R.string.downloads_sort_date,
-                    DownloadSort.SIZE to R.string.downloads_sort_size,
-                )
-                val groups = listOf(
-                    DownloadGroup.ALL to R.string.downloads_group_all,
-                    DownloadGroup.ALBUM to R.string.downloads_group_album,
-                    DownloadGroup.ARTIST to R.string.downloads_group_artist,
-                )
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    MusicSearchField(query, { query = it }, R.string.downloads_search_short,
-                        Modifier.weight(1f), compact = true)
-                    if (!selectionMode) {
-                        DownloadChoice(Mark.Sort, R.string.common_sort, sorts, sort, DownloadSort.DATE) { sort = it }
-                        DownloadChoice(Mark.Group, R.string.downloads_group_by, groups, group, DownloadGroup.ALL) { group = it }
-                    }
-                    TextButton(onClick = {
-                        selectionMode = !selectionMode
-                        if (!selectionMode) selectedIds = emptySet()
-                    }) {
-                        Text(stringResource(if (selectionMode) R.string.common_cancel else R.string.common_select))
-                    }
-                }
-                if (selectionMode && selectedIds.isNotEmpty()) {
-                    TextButton(
-                        onClick = {
-                            downloads.deleteMany(
-                                session.server, selectedIds,
-                            )
-                            selectedIds = emptySet()
-                            selectionMode = false
-                        },
-                    ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = {
                         Text(
                             stringResource(
-                                R.string.downloads_delete_selected,
-                            ) + " (${selectedIds.size})",
+                                R.string.downloads_search_label,
+                            ),
                         )
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp),
+                ) {
+                    listOf(
+                        DownloadSort.TITLE to R.string.downloads_sort_title,
+                        DownloadSort.ARTIST to R.string.downloads_sort_artist,
+                        DownloadSort.ALBUM to R.string.downloads_sort_album,
+                        DownloadSort.DATE to R.string.downloads_sort_date,
+                        DownloadSort.SIZE to R.string.downloads_sort_size,
+                    ).forEach { (value, labelRes) ->
+                        DownloadTabButton(
+                            label = stringResource(labelRes),
+                            selected = sort == value,
+                        ) { sort = value }
                     }
                 }
-
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp),
+                ) {
+                    listOf(
+                        DownloadGroup.ALL to R.string.downloads_group_all,
+                        DownloadGroup.ALBUM to R.string.downloads_group_album,
+                        DownloadGroup.ARTIST to R.string.downloads_group_artist,
+                    ).forEach { (value, labelRes) ->
+                        DownloadTabButton(
+                            label = stringResource(labelRes),
+                            selected = group == value,
+                        ) { group = value }
+                    }
+                    TextButton(
+                        onClick = {
+                            selectionMode = !selectionMode
+                            if (!selectionMode) {
+                                selectedIds = emptySet()
+                            }
+                        },
+                    ) { Text(stringResource(R.string.common_select)) }
+                    if (selectionMode && selectedIds.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                downloads.deleteMany(
+                                    session.server, selectedIds,
+                                )
+                                selectedIds = emptySet()
+                                selectionMode = false
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.downloads_delete_selected,
+                                ) + " (${selectedIds.size})",
+                            )
+                        }
+                    }
+                }
                 if (completed.isEmpty()) {
                     MessageBox(
                         stringResource(
@@ -377,35 +411,6 @@ fun DownloadsScreen(
 }
 
 @Composable
-private fun <T> DownloadChoice(
-    mark: Mark,
-    title: Int,
-    choices: List<Pair<T, Int>>,
-    current: T,
-    initial: T,
-    select: (T) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        val selected = stringResource(choices.first { it.first == current }.second)
-        DeckButton(mark, stringResource(title) + ", " + selected, active = current != initial) {
-            expanded = true
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            choices.forEach { (value, label) ->
-                DropdownMenuItem(text = {
-                    Text(stringResource(label), color = if (value == current)
-                        MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                }, onClick = {
-                    expanded = false
-                    select(value)
-                })
-            }
-        }
-    }
-}
-
-@Composable
 private fun DownloadTabButton(
     label: String,
     selected: Boolean,
@@ -493,9 +498,9 @@ private fun CompletedList(
                             } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = 72.dp, end = 12.dp, bottom = 4.dp)
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.padding(
+                            start = 76.dp, end = 16.dp, bottom = 4.dp,
+                        ),
                     )
                 }
             }
@@ -667,8 +672,15 @@ fun OfflineLibraryScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
         if (searchable) {
-            MusicSearchField(query, { query = it }, R.string.downloads_search_label,
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text(stringResource(R.string.downloads_search_label)) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+            )
         }
         if (tracks.isEmpty()) {
             MessageBox(stringResource(R.string.downloads_none))

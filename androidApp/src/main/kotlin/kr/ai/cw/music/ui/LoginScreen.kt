@@ -138,7 +138,7 @@ fun LoginScreen(
         verticalArrangement = Arrangement.Center,
     ) {
         if (onCancel != null) {
-            PlayerBackButton(onCancel)
+            TextButton(onClick = onCancel) { Text(stringResource(R.string.login_cancel)) }
             Spacer(modifier = Modifier.height(8.dp))
         }
         Text(text = stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)

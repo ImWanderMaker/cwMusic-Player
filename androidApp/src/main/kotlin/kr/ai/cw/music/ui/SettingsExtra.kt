@@ -75,7 +75,7 @@ private fun <T> ExtraRadioGroup(
     selected: T,
     onSelect: (T) -> Unit,
 ) {
-    SettingsSectionTitle(stringResource(titleRes))
+    SectionTitle(stringResource(titleRes))
     options.forEach { (value, labelRes) ->
         Row(
             modifier = Modifier
@@ -120,7 +120,7 @@ fun PlaybackSettings(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        SettingsSectionTitle(stringResource(R.string.settings_playback_title))
+        SectionTitle(stringResource(R.string.settings_playback_title))
         ExtraToggleRow(
             titleRes = R.string.settings_gapless_title,
             noteRes = R.string.settings_gapless_note,
@@ -206,7 +206,7 @@ fun MultiDeviceSettings(
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
-        SettingsSectionTitle(stringResource(R.string.settings_multi_server_title))
+        SectionTitle(stringResource(R.string.settings_multi_server_title))
         Text(
             text = stringResource(R.string.settings_multi_server_note),
             style = MaterialTheme.typography.bodySmall,
@@ -223,7 +223,7 @@ fun MultiDeviceSettings(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         )
-        SettingsSectionTitle(
+        SectionTitle(
             stringResource(R.string.settings_multi_device_name_title),
         )
         Text(
@@ -432,7 +432,7 @@ fun LibrarySettings(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        SettingsSectionTitle(stringResource(R.string.settings_library_sync_title))
+        SectionTitle(stringResource(R.string.settings_library_sync_title))
         Text(
             text = stringResource(R.string.settings_library_sync_note),
             style = MaterialTheme.typography.bodySmall,
@@ -479,7 +479,7 @@ fun LibrarySettings(
 
         // Statistics from the local index only (spec section 7):
         // counts, total plays, genre share, most-played track.
-        SettingsSectionTitle(
+        SectionTitle(
             stringResource(R.string.settings_library_stats_title),
         )
         var statsLines by remember(libraryScope, status.lastSyncMs) {
@@ -557,7 +557,7 @@ fun LibrarySettings(
             }
         }
 
-        SettingsSectionTitle(stringResource(R.string.settings_library_search_title))
+        SectionTitle(stringResource(R.string.settings_library_search_title))
         ExtraToggleRow(
             titleRes = R.string.settings_library_recent_title,
             noteRes = R.string.settings_library_recent_title,
@@ -574,7 +574,7 @@ fun LibrarySettings(
             Text(stringResource(R.string.settings_library_recent_clear))
         }
 
-        SettingsSectionTitle(stringResource(R.string.settings_data_title))
+        SectionTitle(stringResource(R.string.settings_data_title))
         listOf(
             "settings" to R.string.settings_data_settings_reset,
             "cache" to R.string.settings_data_cache_clear,
