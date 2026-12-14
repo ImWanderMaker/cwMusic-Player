@@ -176,7 +176,10 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (!playWhenReady) cancelRecovery()
+                if (!playWhenReady) {
+                    retryInFlight = null
+                    cancelRecovery()
+                }
             }
 
             override fun onMediaItemTransition(
@@ -184,7 +187,10 @@ class PlaybackService : MediaLibraryService() {
                 reason: Int,
             ) {
                 cancelRecovery()
-                if (mediaItem?.mediaId != recoveringId) attempts = 0
+                if (mediaItem?.mediaId != recoveringId) {
+                    attempts = 0
+                    retryInFlight = null
+                }
                 applyAudioSettings()
                 publishWidgetState()
                 // Gapless off (spec 3.1): insert a short gap on
@@ -206,6 +212,10 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && player.currentMediaItem == retryInFlight && retryInFlight != null) {
+                    retryInFlight = null
+                    logStream("recovered")
+                }
                 publishWidgetState()
                 updateCustomLayout()
                 mainHandler.removeCallbacks(widgetTick)
@@ -643,6 +653,20 @@ class PlaybackService : MediaLibraryService() {
     private fun offline(): Boolean = SettingsStore(this).offlineMode
 
     private var attempts = 0
+    private var retryInFlight: MediaItem? = null
+    private val streamLogs = kotlinx.coroutines.channels.Channel<String>(64).also { lines ->
+        scope.launch {
+            for (line in lines) {
+                kr.ai.cw.music.data.DiagnosticsLog.record(this@PlaybackService, line)
+            }
+        }
+    }
+
+    // Only fixed event labels and numeric codes. Never log the URI or exception message.
+    private fun logStream(event: String) {
+        val network = runCatching { NetworkPolicy.currentKind(this).name }.getOrDefault("UNKNOWN")
+        streamLogs.trySend("stream $event network=$network retries=$attempts")
+    }
     private var recoveringId: String? = null
     private var pendingRetry: Runnable? = null
     private val stablePlayback = Runnable { attempts = 0 }
@@ -665,23 +689,31 @@ class PlaybackService : MediaLibraryService() {
         recoveringId = item.mediaId
         val http = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
             ?.responseCode
+        retryInFlight = null
+        logStream("error code=${error.errorCode} http=${http ?: 0}")
         val delay = streamRetryDelay(attempts, error.errorCode, http)
 
         fun stillFailed() = engine === player && player.playerError === error &&
             player.currentMediaItemIndex == index && player.currentMediaItem == item
 
         fun restart(): Boolean {
-            if (offline()) return false
-            val quality = NetworkPolicy.effectiveQualityKbps(this, SettingsStore(this)) ?: return false
-            val active = account() ?: return false
+            fun blocked(reason: String): Boolean {
+                logStream("blocked reason=$reason")
+                return false
+            }
+            if (offline()) return blocked("offline")
+            val quality = NetworkPolicy.effectiveQualityKbps(this, SettingsStore(this))
+                ?: return blocked("network_policy")
+            val active = account() ?: return blocked("no_account")
             val id = item.mediaId.removePrefix(PREFIX_TRACK)
             val url = client.streamUrl(active.server, active.credentials, id, quality.takeIf { it > 0 })
             val fresh = Uri.parse(url)
             if (old.scheme != fresh.scheme || old.authority != fresh.authority ||
                 old.path != fresh.path || old.getQueryParameter("u") != fresh.getQueryParameter("u")
-            ) return false
+            ) return blocked("source_changed")
             val key = "${fresh.host}:$id:${fresh.getQueryParameter("maxBitRate") ?: "raw"}"
             val updated = item.buildUpon().setUri(fresh).setCustomCacheKey(key).build()
+            retryInFlight = updated
             player.replaceMediaItem(index, updated)
             player.seekTo(index, position)
             player.prepare()
@@ -690,9 +722,11 @@ class PlaybackService : MediaLibraryService() {
         }
 
         fun offerRetry() {
+            logStream("failed")
             StreamRecovery.failure.value = StreamRecovery.Failure {
                 if (stillFailed()) {
                     attempts = 0
+                    logStream("manual_retry")
                     if (!restart()) offerRetry()
                 }
             }
@@ -706,6 +740,7 @@ class PlaybackService : MediaLibraryService() {
                 offerRetry()
             } else {
                 attempts++
+                logStream("auto_retry")
                 if (!restart()) offerRetry()
             }
         }
