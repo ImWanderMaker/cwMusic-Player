@@ -205,22 +205,36 @@ private fun jumpLabels(titles: List<String>): List<Pair<String, Int>> {
 fun sortTracks(
     tracks: List<Track>,
     pref: LibraryPrefs.ViewPref,
-): List<Track> {
+): List<Track> = sortTrackEntries(tracks, pref) { it }
+
+// Keep the original occurrence even when the same song appears more than once.
+internal fun playlistEntries(
+    tracks: List<Track>,
+    pref: LibraryPrefs.ViewPref,
+    isDownloaded: (Track) -> Boolean,
+): List<IndexedValue<Track>> {
+    val entries = tracks.withIndex().filter { !pref.downloadedOnly || isDownloaded(it.value) }
+    return sortTrackEntries(entries, pref) { it.value }
+}
+
+private fun <T> sortTrackEntries(
+    tracks: List<T>, pref: LibraryPrefs.ViewPref, track: (T) -> Track,
+): List<T> {
     val sorted = when (pref.sort) {
-        SortKeys.TITLE -> tracks.sortedBy { titleSortKey(it.title) }
+        SortKeys.TITLE -> tracks.sortedBy { titleSortKey(track(it).title) }
         SortKeys.ARTIST -> tracks.sortedWith(
-            compareBy<Track> { titleSortKey(it.artist ?: "") }
-                .thenBy { titleSortKey(it.title) },
+            compareBy<T> { titleSortKey(track(it).artist ?: "") }
+                .thenBy { titleSortKey(track(it).title) },
         )
         SortKeys.RELEASE -> tracks.sortedWith(
-            compareBy<Track> { it.year ?: Int.MAX_VALUE }
-                .thenBy { titleSortKey(it.title) },
+            compareBy<T> { track(it).year ?: Int.MAX_VALUE }
+                .thenBy { titleSortKey(track(it).title) },
         )
-        SortKeys.ADDED -> tracks.sortedBy { it.created ?: "" }
+        SortKeys.ADDED -> tracks.sortedBy { track(it).created ?: "" }
         SortKeys.PLAY_COUNT -> tracks.sortedByDescending {
-            it.playCount ?: -1
+            track(it).playCount ?: -1
         }
-        SortKeys.RATING -> tracks.sortedByDescending { it.rating ?: 0 }
+        SortKeys.RATING -> tracks.sortedByDescending { track(it).rating ?: 0 }
         else -> tracks
     }
     return if (pref.ascending || pref.sort == SortKeys.SERVER) {

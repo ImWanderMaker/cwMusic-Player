@@ -225,7 +225,7 @@ fun PlaylistsScreen(
                     )
                     val verified = (check as? NavidromeResult.Success)
                         ?.value?.playlist?.coverArtId != null
-                    actions.onMessage(
+                    actions.onNotice(
                         if (verified) coverUpdated else coverUnconfirmed,
                     )
                     reload++
@@ -347,6 +347,9 @@ fun PlaylistsScreen(
                                     pinned = prefs.togglePinnedPlaylist(
                                         session.scope, playlist.id,
                                     )
+                                    actions.onNotice(context.getString(
+                                        if (playlist.id in pinned) R.string.notice_pinned else R.string.notice_unpinned
+                                    ))
                                 },
                                 onEdit = { editTarget = playlist },
                                 onDuplicate = {
@@ -360,7 +363,7 @@ fun PlaylistsScreen(
                                         )
                                         when (result) {
                                             is NavidromeResult.Success -> {
-                                                actions.onMessage(
+                                                actions.onNotice(
                                                     context.getString(
                                                         R.string
                                                             .playlists_duplicated,
@@ -426,6 +429,9 @@ fun PlaylistsScreen(
                                     pinned = prefs.togglePinnedPlaylist(
                                         session.scope, playlist.id,
                                     )
+                                    actions.onNotice(context.getString(
+                                        if (playlist.id in pinned) R.string.notice_pinned else R.string.notice_unpinned
+                                    ))
                                 },
                                 onEdit = { editTarget = playlist },
                                 onDuplicate = {
@@ -439,7 +445,7 @@ fun PlaylistsScreen(
                                         )
                                         when (result) {
                                             is NavidromeResult.Success -> {
-                                                actions.onMessage(
+                                                actions.onNotice(
                                                     context.getString(
                                                         R.string
                                                             .playlists_duplicated,
@@ -511,7 +517,10 @@ fun PlaylistsScreen(
                         session.server, session.credentials, name,
                     )
                     when (result) {
-                        is NavidromeResult.Success -> reload++
+                        is NavidromeResult.Success -> {
+                            actions.onNotice(context.getString(R.string.notice_created))
+                            reload++
+                        }
                         is NavidromeResult.Failure -> error = result.message
                     }
                 }
@@ -530,7 +539,10 @@ fun PlaylistsScreen(
                         name = name, comment = comment, public = public,
                     )
                     when (result) {
-                        is NavidromeResult.Success -> reload++
+                        is NavidromeResult.Success -> {
+                            actions.onNotice(context.getString(R.string.notice_edited))
+                            reload++
+                        }
                         is NavidromeResult.Failure -> error = result.message
                     }
                 }
@@ -558,7 +570,10 @@ fun PlaylistsScreen(
                                 playlist.id,
                             )
                             when (result) {
-                                is NavidromeResult.Success -> reload++
+                                is NavidromeResult.Success -> {
+                                    actions.onNotice(context.getString(R.string.notice_deleted))
+                                    reload++
+                                }
                                 is NavidromeResult.Failure ->
                                     error = result.message
                             }
@@ -598,7 +613,7 @@ fun PlaylistsScreen(
                                 )
                             when (result) {
                                 is NavidromeResult.Success -> {
-                                    actions.onMessage(coverDeleted)
+                                    actions.onNotice(coverDeleted)
                                     reload++
                                 }
                                 is NavidromeResult.Failure ->
@@ -1076,7 +1091,7 @@ fun PlaylistDetailScreen(
                     )
                     val verified = (check as? NavidromeResult.Success)
                         ?.value?.playlist?.coverArtId != null
-                    actions.onMessage(
+                    actions.onNotice(
                         if (verified) coverUpdated else coverUnconfirmed,
                     )
                     reload++
@@ -1102,12 +1117,41 @@ fun PlaylistDetailScreen(
                     val serverIds = result.value.tracks.map { it.id }
                     if (serverIds == newOrder.map { it.id }) {
                         detail = result.value
+                        actions.onNotice(context.getString(R.string.notice_order_saved))
                     } else {
                         error = reorderFailed
                         reload++
                     }
                     dragOrder = null
                 }
+            }
+        }
+    }
+
+    var removing by remember(session, playlist.id) { mutableStateOf(false) }
+    fun removeEntries(indexes: List<Int>) {
+        if (indexes.isEmpty() || removing || dragOrder != null) return
+        val original = detail ?: return
+        val removed = indexes.toSet()
+        removing = true
+        scope.launch {
+            try {
+                val result = session.client.updatePlaylist(
+                    session.server, session.credentials, playlist.id,
+                    songIndexesToRemove = indexes.sortedDescending(),
+                )
+                when (result) {
+                    is NavidromeResult.Success -> {
+                        selectionMode = false
+                        selectedIndexes = emptySet()
+                        detail = original.copy(tracks = original.tracks.filterIndexed { i, _ -> i !in removed })
+                        actions.onNotice(context.getString(R.string.notice_removed, indexes.size))
+                        reload++
+                    }
+                    is NavidromeResult.Failure -> actions.onNotice(result.message)
+                }
+            } finally {
+                removing = false
             }
         }
     }
@@ -1129,10 +1173,10 @@ fun PlaylistDetailScreen(
             )
             else -> {
                 val serverTracks = dragOrder ?: current.tracks
-                val displayed = sortTracks(serverTracks, pref)
-                val selectedTracks = displayed.filterIndexed { index, _ ->
-                    index in selectedIndexes
-                }
+                val entries = playlistEntries(serverTracks, pref, isDownloaded)
+                val visibleTracks = entries.map { it.value }
+                val selected = entries.filter { it.index in selectedIndexes }
+                val selectedTracks = selected.map { it.value }
                 Row(
                     modifier = Modifier.padding(
                         horizontal = 16.dp, vertical = 8.dp,
@@ -1198,15 +1242,15 @@ fun PlaylistDetailScreen(
                 }
                 ScrollableActions(16.dp, 4.dp) {
                     Button(
-                        onClick = { onPlayTracks(displayed, 0) },
-                        enabled = displayed.isNotEmpty(),
+                        onClick = { onPlayTracks(visibleTracks, 0) },
+                        enabled = visibleTracks.isNotEmpty(),
                     ) {
                         Glyph(Mark.Play, size = 18.dp)
                         Text(stringResource(R.string.common_play_all), Modifier.padding(start = 6.dp))
                     }
                     TextButton(
-                        onClick = { actions.onShufflePlay(displayed) },
-                        enabled = displayed.isNotEmpty(),
+                        onClick = { actions.onShufflePlay(visibleTracks) },
+                        enabled = visibleTracks.isNotEmpty(),
                     ) { Glyph(Mark.Shuffle, stringResource(R.string.common_shuffle_play)) }
                     TextButton(
                         onClick = { onDownloadAll(current.tracks) },
@@ -1238,7 +1282,7 @@ fun PlaylistDetailScreen(
                                 )
                                 when (result) {
                                     is NavidromeResult.Success ->
-                                        actions.onMessage(
+                                        actions.onNotice(
                                             context.getString(
                                                 R.string
                                                     .playlists_duplicated,
@@ -1312,20 +1356,10 @@ fun PlaylistDetailScreen(
                 if (selectionMode) {
                     MultiSelectBar(
                         selectedCount = selectedTracks.size,
-                        allSelected = displayed.isNotEmpty() &&
-                            selectedIndexes.containsAll(
-                                displayed.indices.toSet(),
-                            ),
+                        allSelected = entries.isNotEmpty() && selected.size == entries.size,
                         onToggleAll = {
-                            selectedIndexes = if (
-                                selectedIndexes.containsAll(
-                                    displayed.indices.toSet(),
-                                )
-                            ) {
-                                emptySet()
-                            } else {
-                                displayed.indices.toSet()
-                            }
+                            selectedIndexes = if (selected.size == entries.size) emptySet()
+                                else entries.map { it.index }.toSet()
                         },
                         onDownload = {
                             actions.onDownloadTracks(selectedTracks)
@@ -1345,38 +1379,7 @@ fun PlaylistDetailScreen(
                         onRemove = if (current.playlist.readOnly) {
                             null
                         } else {
-                            {
-                                // Remove by server-order indexes.
-                                val removeIds = selectedTracks
-                                    .map { it.id }
-                                val indexes = mutableListOf<Int>()
-                                val remaining = removeIds
-                                    .toMutableList()
-                                current.tracks.forEachIndexed {
-                                    index, track ->
-                                    if (remaining.remove(track.id)) {
-                                        indexes += index
-                                    }
-                                }
-                                scope.launch {
-                                    val result =
-                                        session.client.updatePlaylist(
-                                            session.server,
-                                            session.credentials,
-                                            playlist.id,
-                                            songIndexesToRemove = indexes,
-                                        )
-                                    when (result) {
-                                        is NavidromeResult.Success -> {
-                                            selectionMode = false
-                                            selectedIndexes = emptySet()
-                                            reload++
-                                        }
-                                        is NavidromeResult.Failure ->
-                                            error = result.message
-                                    }
-                                }
-                            }
+                            { removeEntries(selected.map { it.index }) }
                         },
                         onDone = {
                             selectionMode = false
@@ -1384,11 +1387,7 @@ fun PlaylistDetailScreen(
                         },
                     )
                 }
-                val visibleTracks = if (pref.downloadedOnly) {
-                    displayed.filter { isDownloaded(it) }
-                } else {
-                    displayed
-                }
+
                 if (visibleTracks.isEmpty()) {
                     MessageBox(stringResource(R.string.common_no_tracks))
                 } else {
@@ -1475,16 +1474,7 @@ fun PlaylistDetailScreen(
                             key = { _, keyed -> keyed.first },
                         ) { index, keyed ->
                             val track = keyed.second
-                            val serverIndex =
-                                if (pref.sort == SortKeys.SERVER &&
-                                    !pref.downloadedOnly
-                                ) {
-                                    index
-                                } else {
-                                    current.tracks.indexOfFirst {
-                                        it.id == track.id
-                                    }
-                                }
+                            val serverIndex = entries[index].index
                             val isDraggedRow =
                                 dragState.draggingIndex == index
                             Row(
@@ -1523,53 +1513,28 @@ fun PlaylistDetailScreen(
                                         },
                                         isDownloaded = isDownloaded(track),
                                         selectionMode = selectionMode,
-                                        selected = index in selectedIndexes,
+                                        selected = serverIndex in selectedIndexes,
                                         onToggleSelect = {
-                                            selectedIndexes =
-                                                if (index in
-                                                    selectedIndexes
-                                                ) {
-                                                    selectedIndexes - index
-                                                } else {
-                                                    selectedIndexes + index
-                                                }
+                                            selectedIndexes = if (serverIndex in selectedIndexes) {
+                                                selectedIndexes - serverIndex
+                                            } else {
+                                                selectedIndexes + serverIndex
+                                            }
                                         },
                                         menuActions = onTrackMenu(
                                             track, serverIndex,
                                         ) {
-                                            scope.launch {
-                                                val result =
-                                                    session.client
-                                                        .updatePlaylist(
-                                                            session.server,
-                                                            session
-                                                                .credentials,
-                                                            playlist.id,
-                                                            songIndexesToRemove =
-                                                                listOf(
-                                                                    serverIndex,
-                                                                ),
-                                                        )
-                                                when (result) {
-                                                    is NavidromeResult
-                                                        .Success ->
-                                                        reload++
-                                                    is NavidromeResult
-                                                        .Failure ->
-                                                        error =
-                                                            result.message
-                                                }
-                                            }
+                                            removeEntries(listOf(serverIndex))
                                         }.copy(
                                             onSelect = {
                                                 selectionMode = true
                                                 selectedIndexes =
-                                                    selectedIndexes + index
+                                                    selectedIndexes + serverIndex
                                             },
                                         ),
                                     )
                                 }
-                                if (pref.sort == SortKeys.SERVER &&
+                                if (!removing && pref.sort == SortKeys.SERVER &&
                                     !pref.downloadedOnly &&
                                     !selectionMode &&
                                     !current.playlist.readOnly
@@ -1641,7 +1606,10 @@ fun PlaylistDetailScreen(
                             public = public,
                         )
                         when (result) {
-                            is NavidromeResult.Success -> reload++
+                            is NavidromeResult.Success -> {
+                                actions.onNotice(context.getString(R.string.notice_edited))
+                                reload++
+                            }
                             is NavidromeResult.Failure ->
                                 error = result.message
                         }
@@ -1689,7 +1657,7 @@ fun PlaylistDetailScreen(
                                 )
                             when (result) {
                                 is NavidromeResult.Success -> {
-                                    actions.onMessage(coverDeleted)
+                                    actions.onNotice(coverDeleted)
                                     reload++
                                 }
                                 is NavidromeResult.Failure ->

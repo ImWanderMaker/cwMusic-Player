@@ -118,7 +118,7 @@ fun FullPlayerScreen(
     onOpenQueue: () -> Unit,
 ) {
     val track = playback.currentTrack
-    val scope = rememberCoroutineScope()
+
     var showLyrics by remember { mutableStateOf(false) }
     var lyricsFullscreen by remember { mutableStateOf(false) }
     var menuOpen by remember(track?.id) { mutableStateOf(false) }
@@ -445,17 +445,7 @@ fun FullPlayerScreen(
                         rating = track.rating,
                         enabled = !offlineMode,
                         onRate = { rating ->
-                            scope.launch {
-                                val result = session.client.setRating(
-                                    session.server, session.credentials,
-                                    track.id, rating,
-                                )
-                                if (result is NavidromeResult.Success) {
-                                    playback.updateTrackRating(
-                                        track.id, rating.takeIf { it > 0 },
-                                    )
-                                }
-                            }
+                            menuFor(track).onRate?.invoke(rating)
                         },
                     )
 
@@ -1238,6 +1228,7 @@ private fun LyricsPanel(
 @Composable
 fun QueueScreen(
     session: Session,
+    onNotice: (String) -> Unit,
     playback: PlaybackController,
     offlineMode: Boolean = false,
     autoSelectEnabled: Boolean = true,
@@ -1246,12 +1237,19 @@ fun QueueScreen(
     onBack: () -> Unit,
     onTrackMenu: (kr.ai.cw.music.shared.model.Track) -> TrackMenuActions,
 ) {
+    val context = LocalContext.current
+    fun removeEntry(index: Int) {
+        if (index !in playback.queue.indices) return
+        playback.removeFromQueue(index)
+        onNotice(context.getString(R.string.notice_queue_removed, 1))
+    }
     var showClearConfirm by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIndexes by remember {
         mutableStateOf<Set<Int>>(emptySet())
     }
     // Shared drag-reorder state (see ReorderDragState).
+    var dragOrigin by remember { mutableStateOf(-1) }
     val dragState = remember { ReorderDragState() }
 
     var listRootY by remember { mutableFloatStateOf(0f) }
@@ -1342,7 +1340,11 @@ fun QueueScreen(
                     }
                 },
                 onRemove = {
-                    playback.removeFromQueue(selectedIndexes)
+                    val valid = selectedIndexes.filterTo(mutableSetOf()) { it in playback.queue.indices }
+                    if (valid.isNotEmpty()) {
+                        playback.removeFromQueue(valid)
+                        onNotice(context.getString(R.string.notice_queue_removed, valid.size))
+                    }
                     selectedIndexes = emptySet()
                     selectionMode = false
                 },
@@ -1449,10 +1451,7 @@ fun QueueScreen(
                                         detectHorizontalDragGestures(
                                             onDragEnd = {
                                                 if (swipeOffset < -220f) {
-                                                    playback
-                                                        .removeFromQueue(
-                                                            currentIndex,
-                                                        )
+                                                    removeEntry(currentIndex)
                                                 }
                                                 swipeOffset = 0f
                                             },
@@ -1535,6 +1534,7 @@ fun QueueScreen(
                             lifted = isDraggedRow,
                             onPressedChange = { pressed ->
                                 if (pressed) {
+                                    dragOrigin = index
                                     dragState.start(index, queueListState)
                                 } else if (!dragState.hasMoved) {
                                     dragState.end()
@@ -1551,13 +1551,19 @@ fun QueueScreen(
                                     move = moveDragged,
                                 )
                             },
-                            onDragEnd = { dragState.end() },
+                            onDragEnd = {
+                                val destination = dragState.draggingIndex
+                                if (dragState.hasMoved && destination != null && destination != dragOrigin) {
+                                    onNotice(context.getString(R.string.notice_queue_order))
+                                }
+                                dragState.end()
+                            },
                         )
                         QueueEditButton(
                             text = "✕",
                             label = removeLabel,
                             enabled = true,
-                        ) { playback.removeFromQueue(index) }
+                        ) { removeEntry(index) }
                     }
                 }
             }
@@ -1573,6 +1579,7 @@ fun QueueScreen(
                     onClick = {
                         showClearConfirm = false
                         playback.clearQueue()
+                        onNotice(context.getString(R.string.notice_queue_cleared))
                     },
                 ) { Text(stringResource(R.string.queue_clear)) }
             },

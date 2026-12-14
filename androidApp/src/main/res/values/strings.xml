@@ -809,4 +809,14 @@
     <string name="favorites_already">이미 즐겨찾기에 등록된 곡입니다.</string>
     <string name="actions_next">다음 메뉴 보기</string>
     <string name="actions_previous">이전 메뉴 보기</string>
+    <string name="notice_removed">플레이리스트에서 %1$d곡을 제거했습니다.</string>
+    <string name="notice_queue_removed">재생 대기열에서 %1$d곡을 제거했습니다.</string>
+    <string name="notice_queue_cleared">재생 대기열을 비웠습니다.</string>
+    <string name="notice_created">플레이리스트를 만들었습니다.</string>
+    <string name="notice_edited">플레이리스트 변경사항을 저장했습니다.</string>
+    <string name="notice_deleted">플레이리스트를 삭제했습니다.</string>
+    <string name="notice_order_saved">플레이리스트 곡 순서를 저장했습니다.</string>
+    <string name="notice_pinned">플레이리스트를 상단에 고정했습니다.</string>
+    <string name="notice_unpinned">플레이리스트 상단 고정을 해제했습니다.</string>
+    <string name="notice_queue_order">재생 대기열 순서를 변경했습니다.</string>
 </resources>

@@ -2496,7 +2496,7 @@ fun AlbumDetailScreen(
                                                         ),
                                                 ),
                                             )
-                                            actions.onMessage(
+                                            actions.onNotice(
                                                 if (rating > 0) {
                                                     ratingSavedTemplate
                                                         .replaceFirst(
@@ -2509,7 +2509,7 @@ fun AlbumDetailScreen(
                                             )
                                         }
                                         is NavidromeResult.Failure ->
-                                            actions.onMessage(
+                                            actions.onNotice(
                                                 result.message,
                                             )
                                     }
@@ -2552,7 +2552,7 @@ fun AlbumDetailScreen(
                                 } else if (
                                     result is NavidromeResult.Failure
                                 ) {
-                                    actions.onMessage(result.message)
+                                    actions.onNotice(result.message)
                                 }
                             }
                         },
@@ -2927,10 +2927,15 @@ fun ArtistDetailScreen(
                                                                 it > 0
                                                             },
                                                     )
+                                                actions.onNotice(if (rating > 0) {
+                                                    favoriteContext.getString(R.string.rating_saved, rating)
+                                                } else {
+                                                    favoriteContext.getString(R.string.rating_cleared)
+                                                })
                                             } else if (result is
                                                 NavidromeResult.Failure
                                             ) {
-                                                actions.onMessage(
+                                                actions.onNotice(
                                                     result.message,
                                                 )
                                             }
@@ -2991,7 +2996,7 @@ fun ArtistDetailScreen(
                                         } else if (result is
                                             NavidromeResult.Failure
                                         ) {
-                                            actions.onMessage(
+                                            actions.onNotice(
                                                 result.message,
                                             )
                                         }

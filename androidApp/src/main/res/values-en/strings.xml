@@ -807,4 +807,14 @@
     <string name="favorites_already">Already in favorites.</string>
     <string name="actions_next">Show more actions</string>
     <string name="actions_previous">Show previous actions</string>
+    <string name="notice_removed">Removed %1$d track(s) from the playlist.</string>
+    <string name="notice_queue_removed">Removed %1$d track(s) from the queue.</string>
+    <string name="notice_queue_cleared">Queue cleared.</string>
+    <string name="notice_created">Playlist created.</string>
+    <string name="notice_edited">Playlist changes saved.</string>
+    <string name="notice_deleted">Playlist deleted.</string>
+    <string name="notice_order_saved">Playlist order saved.</string>
+    <string name="notice_pinned">Playlist pinned.</string>
+    <string name="notice_unpinned">Playlist unpinned.</string>
+    <string name="notice_queue_order">Queue order updated.</string>
 </resources>

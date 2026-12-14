@@ -1058,14 +1058,14 @@ private fun AppContent(
                     val value = rating.takeIf { it > 0 }
                     ratingOverrides = ratingOverrides + (track.id to value)
                     playback.updateTrackRating(track.id, value)
-                    statusMessage = if (rating > 0) {
+                    notifyUser(if (rating > 0) {
                         context.getString(R.string.rating_saved, rating)
                     } else {
                         context.getString(R.string.rating_cleared)
-                    }
+                    })
                 }
                 is NavidromeResult.Failure ->
-                    statusMessage = result.message
+                    notifyUser(result.message)
             }
         }
     }
@@ -1271,9 +1271,7 @@ private fun AppContent(
             onToggleDownload = {
                 if (downloaded) {
                     downloadManager.delete(session.server, track.id)
-                    statusMessage = context.getString(
-                        R.string.status_download_deleted,
-                    )
+                    notifyUser(context.getString(R.string.status_download_deleted))
                 } else {
                     downloadTracks(listOf(track))
                 }
@@ -1711,9 +1709,7 @@ private fun AppContent(
                     onClick = {
                         confirmDeleteDownload = null
                         downloadManager.delete(session.server, track.id)
-                        statusMessage = context.getString(
-                            R.string.status_download_deleted,
-                        )
+                        notifyUser(context.getString(R.string.status_download_deleted))
                     },
                 ) { Text(stringResource(R.string.common_delete)) }
             },
@@ -2363,6 +2359,7 @@ private fun AppContent(
     if (showQueue) {
         QueueScreen(
             session = session,
+            onNotice = notifyUser,
             playback = playback,
             offlineMode = offlineMode,
             autoSelectEnabled = autoSelectEnabled,

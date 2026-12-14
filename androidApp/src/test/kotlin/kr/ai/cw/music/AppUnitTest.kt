@@ -360,3 +360,18 @@ class PlaylistFeedbackTest {
         assertEquals(false, kr.ai.cw.music.ui.confirmsPlaylistAddition(before, emptyList(), before))
     }
 }
+
+class PlaylistRemovalTest {
+    @Test
+    fun filteredDuplicateKeepsItsServerPosition() {
+        val a = kr.ai.cw.music.shared.model.Track("a", "Alpha")
+        val b = kr.ai.cw.music.shared.model.Track("b", "Beta")
+        val c = kr.ai.cw.music.shared.model.Track("c", "Charlie")
+        val pref = kr.ai.cw.music.data.LibraryPrefs.ViewPref(
+            kr.ai.cw.music.ui.SortKeys.TITLE, ascending = false, downloadedOnly = true,
+        )
+        val rows = kr.ai.cw.music.ui.playlistEntries(listOf(b, a, c, a), pref) { it.id != "b" }
+        assertEquals(listOf(2, 3, 1), rows.map { it.index })
+        assertEquals(listOf(2, 3), rows.take(2).map { it.index })
+    }
+}
