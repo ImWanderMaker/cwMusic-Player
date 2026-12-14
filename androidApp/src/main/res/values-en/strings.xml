@@ -805,4 +805,6 @@
     <string name="queue_tracks_added">Added to the queue.</string>
     <string name="favorites_partial">Added %1$d to favorites · %2$d failed</string>
     <string name="favorites_already">Already in favorites.</string>
+    <string name="actions_next">Show more actions</string>
+    <string name="actions_previous">Show previous actions</string>
 </resources>

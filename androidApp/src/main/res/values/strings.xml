@@ -807,4 +807,6 @@
     <string name="queue_tracks_added">재생 대기열에 추가되었습니다.</string>
     <string name="favorites_partial">즐겨찾기 추가 %1$d곡 · 실패 %2$d곡</string>
     <string name="favorites_already">이미 즐겨찾기에 등록된 곡입니다.</string>
+    <string name="actions_next">다음 메뉴 보기</string>
+    <string name="actions_previous">이전 메뉴 보기</string>
 </resources>

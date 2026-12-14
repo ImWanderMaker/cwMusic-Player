@@ -90,13 +90,7 @@ fun SortControls(
     extra: (@Composable () -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    ScrollableActions(8.dp, 2.dp) {
         Box {
             TextButton(onClick = { expanded = true }) {
                 Text(

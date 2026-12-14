@@ -1,6 +1,11 @@
 package kr.ai.cw.music.ui
 
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.rotate
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.withFrameNanos
 
@@ -609,11 +614,7 @@ fun MultiSelectBar(
                 Text(stringResource(R.string.multi_done))
             }
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-        ) {
+        ScrollableActions() {
             val enabled = selectedCount > 0
             onDownload?.let { action ->
                 TextButton(onClick = action, enabled = enabled) {
@@ -1027,6 +1028,51 @@ internal fun TrackMenu(
                 },
                 onClick = { onDismiss(); action() },
             )
+        }
+    }
+}
+
+/** Keep a visible, tappable cue at each edge with more actions. */
+@Composable
+internal fun ScrollableActions(
+    horizontal: androidx.compose.ui.unit.Dp = 0.dp,
+    vertical: androidx.compose.ui.unit.Dp = 0.dp,
+    centered: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(scroll)
+                .padding(horizontal = horizontal, vertical = vertical),
+            horizontalArrangement = if (centered) {
+                androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
+            } else androidx.compose.foundation.layout.Arrangement.Start,
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+        val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current ==
+            androidx.compose.ui.unit.LayoutDirection.Rtl
+        for (forward in listOf(false, true)) {
+            if (if (forward) !scroll.canScrollForward else !scroll.canScrollBackward) continue
+            val label = stringResource(if (forward) R.string.actions_next else R.string.actions_previous)
+            Box(
+                Modifier.align(if (forward) Alignment.CenterEnd else Alignment.CenterStart)
+                    .size(42.dp, 48.dp)
+                    .background(MaterialTheme.colorScheme.surface,
+                        androidx.compose.foundation.shape.CircleShape)
+                    .clickable(onClickLabel = label) {
+                        scope.launch {
+                            val page = scroll.viewportSize * .65f
+                            scroll.animateScrollBy(if (forward) page else -page)
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Glyph(Mark.Right, label, MaterialTheme.colorScheme.primary, 22.dp,
+                    modifier = Modifier.rotate(if (forward == rtl) 180f else 0f))
+            }
         }
     }
 }

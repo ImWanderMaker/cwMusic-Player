@@ -142,7 +142,9 @@ class NavidromeParsingTest {
               "song":[{"id":"s1","title":"Song"}]}}}
         """.trimIndent()
         val starred = assertIs<NavidromeResult.Success<*>>(parseStarredResponse(starredBody))
-        assertEquals(1, (starred.value as kr.ai.cw.music.shared.model.Starred).tracks.size)
+        val songs = (starred.value as kr.ai.cw.music.shared.model.Starred).tracks
+        assertEquals(1, songs.size)
+        assertTrue(songs.single().starred)
     }
 
     @Test

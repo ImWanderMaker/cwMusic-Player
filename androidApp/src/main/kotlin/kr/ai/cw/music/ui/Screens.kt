@@ -294,7 +294,7 @@ fun HomeScreen(
     } else emptyList()
     val current = state
     val data = if (current is LoadState.Ready) current.value else emptyMap()
-    val sectionTitles = visibleSections.associateWith {
+    val sectionTitles = ordered.associateWith {
         stringResource(it.titleRes)
     }
     LazyColumn(
@@ -451,13 +451,7 @@ fun HomeScreen(
                 )
             }
             item(key = "home-genres") {
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(
-                            rememberScrollState(),
-                        )
-                        .padding(horizontal = 16.dp),
-                ) {
+                ScrollableActions(16.dp) {
                     genres.forEach { genre ->
                         TextButton(
                             onClick = {
@@ -1836,11 +1830,7 @@ fun SearchScreen(
         MusicSearchField(state.query, { state.query = it }, R.string.search_label,
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 .focusRequester(focusRequester), hint = R.string.search_placeholder)
-        Row(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp),
-        ) {
+        ScrollableActions(8.dp) {
             SearchFilter.entries.forEach { filter ->
                 if (state.filter == filter) {
                     Button(onClick = { state.filter = filter }) {
@@ -2148,11 +2138,7 @@ private fun SearchHomeContent(
                 SectionTitle(stringResource(R.string.search_genres))
             }
             item(key = "search-genres") {
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp),
-                ) {
+                ScrollableActions(16.dp) {
                     genres.forEach { genre ->
                         TextButton(onClick = { onGenreClick(genre.name) }) {
                             Text(genre.name)
@@ -2533,37 +2519,13 @@ fun AlbumDetailScreen(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
+                ScrollableActions(16.dp, 4.dp) {
                     Button(
                         onClick = { onPlayTracks(displayed, 0) },
                         enabled = displayed.isNotEmpty(),
                     ) {
                         Glyph(Mark.Play, size = 18.dp)
                         Text(stringResource(R.string.common_play_all), Modifier.padding(start = 6.dp))
-                    }
-                    TextButton(
-                        onClick = { actions.onShufflePlay(displayed) },
-                        enabled = displayed.isNotEmpty(),
-                    ) { Glyph(Mark.Shuffle, stringResource(R.string.common_shuffle_play)) }
-                    TextButton(
-                        onClick = { onDownloadAll(detail.tracks) },
-                        enabled = detail.tracks.isNotEmpty(),
-                    ) { Glyph(Mark.Download, stringResource(R.string.album_download)) }
-                    TextButton(
-                        onClick = {
-                            actions.onAddToPlaylistTracks(detail.tracks)
-                        },
-                        enabled = detail.tracks.isNotEmpty(),
-                    ) {
-                        Text(
-                            stringResource(
-                                R.string.album_add_to_playlist,
-                            ),
-                        )
                     }
                     TextButton(
                         onClick = {
@@ -2595,9 +2557,29 @@ fun AlbumDetailScreen(
                             }
                         },
                     ) {
+                        Glyph(Mark.Heart, color = if (detail.album.starred) {
+                            MaterialTheme.colorScheme.primary
+                        } else MaterialTheme.colorScheme.onSurface, solid = detail.album.starred)
+                        Text(stringResource(R.string.library_favorites), Modifier.padding(start = 4.dp))
+                    }
+                    TextButton(
+                        onClick = { actions.onShufflePlay(displayed) },
+                        enabled = displayed.isNotEmpty(),
+                    ) { Glyph(Mark.Shuffle, stringResource(R.string.common_shuffle_play)) }
+                    TextButton(
+                        onClick = { onDownloadAll(detail.tracks) },
+                        enabled = detail.tracks.isNotEmpty(),
+                    ) { Glyph(Mark.Download, stringResource(R.string.album_download)) }
+                    TextButton(
+                        onClick = {
+                            actions.onAddToPlaylistTracks(detail.tracks)
+                        },
+                        enabled = detail.tracks.isNotEmpty(),
+                    ) {
                         Text(
-                            (if (detail.album.starred) "♥ " else "♡ ") +
-                                stringResource(R.string.player_favorite),
+                            stringResource(
+                                R.string.album_add_to_playlist,
+                            ),
                         )
                     }
                     TextButton(
@@ -2957,11 +2939,7 @@ fun ArtistDetailScreen(
                                 )
                             }
                         }
-                        Row(
-                            modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                        ) {
+                        ScrollableActions(16.dp, 4.dp) {
                             Button(
                                 onClick = {
                                     loadAllTracks(

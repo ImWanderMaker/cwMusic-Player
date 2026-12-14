@@ -285,11 +285,7 @@ fun PlaylistsScreen(
                     Text(stringResource(R.string.playlists_new))
                 }
             }
-            Row(
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp),
-            ) {
+            ScrollableActions(8.dp) {
                 PlaylistTab.entries.forEach { entry ->
                     if (tab == entry) {
                         Button(onClick = { tab = entry }) {
@@ -1200,11 +1196,7 @@ fun PlaylistDetailScreen(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
+                ScrollableActions(16.dp, 4.dp) {
                     Button(
                         onClick = { onPlayTracks(displayed, 0) },
                         enabled = displayed.isNotEmpty(),

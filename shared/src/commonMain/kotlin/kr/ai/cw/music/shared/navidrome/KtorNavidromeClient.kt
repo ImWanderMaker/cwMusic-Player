@@ -436,11 +436,11 @@ internal fun parseStarredResponse(body: String): NavidromeResult<Starred> =
             NavidromeResult.Success(
                 Starred(
                     artists = result?.array("artist")?.objects()
-                        ?.mapNotNull(::parseArtist) ?: emptyList(),
+                        ?.mapNotNull { parseArtist(it)?.copy(starred = true) } ?: emptyList(),
                     albums = result?.array("album")?.objects()
-                        ?.mapNotNull(::parseAlbum) ?: emptyList(),
+                        ?.mapNotNull { parseAlbum(it)?.copy(starred = true) } ?: emptyList(),
                     tracks = result?.array("song")?.objects()
-                        ?.mapNotNull(::parseTrack) ?: emptyList(),
+                        ?.mapNotNull { parseTrack(it)?.copy(starred = true) } ?: emptyList(),
                 ),
             )
         }

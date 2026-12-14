@@ -192,12 +192,7 @@ fun DownloadsScreen(
             )
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp),
-        ) {
+        ScrollableActions(8.dp) {
             DownloadTabButton(
                 label = stringResource(
                     R.string.downloads_tab_completed,

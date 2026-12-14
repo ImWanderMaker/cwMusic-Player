@@ -176,11 +176,7 @@ fun ShareDialog(
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(top = 12.dp),
                     )
-                    Row(
-                        modifier = Modifier.horizontalScroll(
-                            rememberScrollState(),
-                        ),
-                    ) {
+                    ScrollableActions() {
                         EXPIRY_DAY_OPTIONS.forEach { days ->
                             val label = if (days == null) {
                                 stringResource(R.string.share_expiry_none)
