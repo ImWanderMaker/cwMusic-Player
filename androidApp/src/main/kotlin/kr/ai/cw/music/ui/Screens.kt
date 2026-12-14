@@ -1,5 +1,15 @@
 package kr.ai.cw.music.ui
 
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+
+import androidx.compose.foundation.layout.width
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -131,13 +141,19 @@ class ContinueListening(
 @Composable
 fun HomeScreen(
     session: Session,
+    libraryStore: LibrarySyncStore,
+    syncVersion: Long,
+    activeTrack: Track?,
+    onSmartPlay: (List<Track>, Int) -> Unit,
     sections: List<HomeSectionConfig> = defaultHomeSections(),
     continueListening: ContinueListening? = null,
     onAlbumClick: (Album) -> Unit,
     onPlaylistClick: (Playlist) -> Unit = {},
     onGenreClick: (String) -> Unit = {},
 ) {
-    val visibleSections = sections.filter { it.visible }.map { it.section }
+    val ordered = sections.filter { it.visible }.map { it.section }
+    val visibleSections = ordered.filterNot { it == HomeSection.SMART }
+    var starredFailed by remember(session, visibleSections) { mutableStateOf(false) }
     val homeLoadFailed = stringResource(R.string.home_load_failed)
     var reload by remember { mutableIntStateOf(0) }
     var state by remember(session, visibleSections) {
@@ -211,15 +227,13 @@ fun HomeScreen(
                 coroutineScope {
                     val deferred = visibleSections.map { section ->
                         section to async {
-                            session.client.getAlbumList(
-                                session.server, session.credentials,
-                                section.albumListType, size = 20,
-                            )
+                            session.homeAlbums(section, 20)
                         }
                     }
                     val results = deferred.map { (section, job) ->
                         section to job.await()
                     }
+                    starredFailed = results.any { it.first == HomeSection.STARRED && it.second is NavidromeResult.Failure }
                     val failure = results
                         .map { it.second }
                         .filterIsInstance<NavidromeResult.Failure>()
@@ -259,151 +273,168 @@ fun HomeScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        continueListening?.let { card -> ContinueListeningCard(card) }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(modifier = Modifier.weight(1f))
-            TextButton(onClick = { reload++ }) {
-                Text(stringResource(R.string.common_refresh))
+    val snapshot = rememberHomeSnapshot(session, libraryStore, syncVersion, reload)
+    val mix = if (HomeSection.SMART in ordered) {
+        rememberSmartMix(session, snapshot, activeTrack, reload)
+    } else emptyList()
+    val current = state
+    val data = if (current is LoadState.Ready) current.value else emptyMap()
+    val sectionTitles = visibleSections.associateWith {
+        stringResource(it.titleRes)
+    }
+    LazyColumn(
+        state = homeListState,
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(pullConnection),
+    ) {
+        fun androidx.compose.foundation.lazy.LazyListScope.recommendations() {
+            item(key = "smart-play") {
+                SmartPlayShelf(session, mix, { reload++ }, onSmartPlay)
             }
         }
-        Box(modifier = Modifier.weight(1f)) {
-            when (val current = state) {
-                is LoadState.Loading -> LoadingBox()
-                is LoadState.Failed -> MessageBox(current.message)
-                is LoadState.Ready -> {
-                    val data = current.value
-                    if (visibleSections.isEmpty() &&
-                        playlists.isEmpty() && genres.isEmpty()
-                    ) {
-                        MessageBox(stringResource(R.string.home_no_sections))
-                    } else {
-                        val sectionTitles = visibleSections.associateWith {
-                            stringResource(it.titleRes)
+        val smartFirst = ordered.firstOrNull() == HomeSection.SMART
+        if (smartFirst) recommendations()
+        if (continueListening != null) {
+            item(key = "resume") { ContinueListeningCard(continueListening) }
+        }
+        if (current is LoadState.Failed) {
+            item { Text(current.message, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        } else if (current is LoadState.Loading) {
+            item { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        }
+        if (pullDistance > 24f) {
+            item(key = "home-pull") {
+                Text(
+                    text = stringResource(
+                        R.string.home_pull_refresh,
+                    ),
+                    style = MaterialTheme
+                        .typography.labelMedium,
+                    color = MaterialTheme
+                        .colorScheme.primary,
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp,
+                        vertical = 8.dp,
+                    ),
+                )
+            }
+        }
+        ordered.forEach { section ->
+            if (section == HomeSection.SMART) {
+                if (!smartFirst) recommendations()
+                return@forEach
+            }
+            if (section == HomeSection.STARRED && data[section].isNullOrEmpty() &&
+                current !is LoadState.Loading
+            ) {
+                item(key = "starred-state") {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Text(sectionTitles.getValue(section), style = MaterialTheme.typography.titleLarge)
+                        if (starredFailed || current is LoadState.Failed) {
+                            Text(homeLoadFailed, color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = { reload++ }) { Text(stringResource(R.string.common_retry)) }
+                        } else {
+                            Text(stringResource(R.string.home_empty_starred),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        LazyColumn(
-                            state = homeListState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .nestedScroll(pullConnection),
-                        ) {
-                            if (pullDistance > 24f) {
-                                item(key = "home-pull") {
-                                    Text(
-                                        text = stringResource(
-                                            R.string.home_pull_refresh,
-                                        ),
-                                        style = MaterialTheme
-                                            .typography.labelMedium,
-                                        color = MaterialTheme
-                                            .colorScheme.primary,
-                                        modifier = Modifier.padding(
-                                            horizontal = 16.dp,
-                                            vertical = 8.dp,
-                                        ),
-                                    )
-                                }
-                            }
-                            visibleSections.forEach { section ->
-                                homeSection(
-                                    session,
-                                    sectionTitles.getValue(section),
-                                    data[section].orEmpty(),
-                                    onAlbumClick,
-                                    onViewAll = {
-                                        viewAllSection = section
-                                    },
-                                )
-                            }
-                            if (playlists.isNotEmpty()) {
-                                item(key = "home-playlists-title") {
-                                    SectionTitle(
-                                        stringResource(
-                                            R.string.home_my_playlists,
-                                        ),
-                                    )
-                                }
-                                items(playlists, key = { "pl-" + it.id }) {
-                                    playlist ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                onPlaylistClick(playlist)
-                                            }
-                                            .padding(
-                                                horizontal = 16.dp,
-                                                vertical = 8.dp,
-                                            ),
-                                        verticalAlignment =
-                                            Alignment.CenterVertically,
-                                    ) {
-                                        CoverImage(
-                                            coverUrl = session.coverUrl(
-                                                playlist.coverArtId,
-                                            ),
-                                            label = playlist.name,
-                                        )
-                                        Column(
-                                            modifier = Modifier
-                                                .padding(start = 12.dp),
-                                        ) {
-                                            Text(
-                                                text = playlist.name,
-                                                style = MaterialTheme
-                                                    .typography.titleSmall,
-                                                maxLines = 1,
-                                                overflow =
-                                                    TextOverflow.Ellipsis,
-                                            )
-                                            playlist.songCount?.let { count ->
-                                                Text(
-                                                    text = stringResource(
-                                                        R.string
-                                                            .common_song_count,
-                                                        count,
-                                                    ),
-                                                    style = MaterialTheme
-                                                        .typography.bodySmall,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if (genres.isNotEmpty()) {
-                                item(key = "home-genres-title") {
-                                    SectionTitle(
-                                        stringResource(R.string.home_genres),
-                                    )
-                                }
-                                item(key = "home-genres") {
-                                    Row(
-                                        modifier = Modifier
-                                            .horizontalScroll(
-                                                rememberScrollState(),
-                                            )
-                                            .padding(horizontal = 16.dp),
-                                    ) {
-                                        genres.forEach { genre ->
-                                            TextButton(
-                                                onClick = {
-                                                    onGenreClick(genre.name)
-                                                },
-                                            ) { Text(genre.name) }
-                                        }
-                                    }
-                                }
-                            }
+                    }
+                }
+                return@forEach
+            }
+            homeSection(
+                session = session,
+                featured = section == visibleSections.first(),
+                title = sectionTitles.getValue(section),
+                albums = data[section].orEmpty(),
+                onAlbumClick = onAlbumClick,
+                onViewAll = {
+                    viewAllSection = section
+                },
+            )
+        }
+        if (playlists.isNotEmpty()) {
+            item(key = "home-playlists-title") {
+                SectionTitle(
+                    stringResource(
+                        R.string.home_my_playlists,
+                    ),
+                )
+            }
+            items(playlists, key = { "pl-" + it.id }) {
+                playlist ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onPlaylistClick(playlist)
+                        }
+                        .padding(
+                            horizontal = 16.dp,
+                            vertical = 8.dp,
+                        ),
+                    verticalAlignment =
+                        Alignment.CenterVertically,
+                ) {
+                    CoverImage(
+                        coverUrl = session.coverUrl(
+                            playlist.coverArtId,
+                        ),
+                        label = playlist.name,
+                    )
+                    Column(
+                        modifier = Modifier
+                            .padding(start = 12.dp),
+                    ) {
+                        Text(
+                            text = playlist.name,
+                            style = MaterialTheme
+                                .typography.titleSmall,
+                            maxLines = 1,
+                            overflow =
+                                TextOverflow.Ellipsis,
+                        )
+                        playlist.songCount?.let { count ->
+                            Text(
+                                text = stringResource(
+                                    R.string
+                                        .common_song_count,
+                                    count,
+                                ),
+                                style = MaterialTheme
+                                    .typography.bodySmall,
+                            )
                         }
                     }
                 }
             }
+        }
+        if (genres.isNotEmpty()) {
+            item(key = "home-genres-title") {
+                SectionTitle(
+                    stringResource(R.string.home_genres),
+                )
+            }
+            item(key = "home-genres") {
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(
+                            rememberScrollState(),
+                        )
+                        .padding(horizontal = 16.dp),
+                ) {
+                    genres.forEach { genre ->
+                        TextButton(
+                            onClick = {
+                                onGenreClick(genre.name)
+                            },
+                        ) { Text(genre.name) }
+                    }
+                }
+            }
+        }
+        if (snapshot != null) {
+            item(key = "server-statistics") { LibraryCards(snapshot) }
         }
     }
 }
@@ -411,71 +442,50 @@ fun HomeScreen(
 @Composable
 private fun ContinueListeningCard(card: ContinueListening) {
     val playLabel = stringResource(R.string.a11y_play)
+    val shape = RoundedCornerShape(16.dp)
+    val accent = MaterialTheme.colorScheme.primary
+    val fraction = if (card.durationMs > 0L) {
+        (card.positionMs.toFloat() / card.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant, shape)
+            .border(1.dp, accent, shape).padding(14.dp),
     ) {
-        Text(
-            text = stringResource(R.string.home_continue_listening),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CoverImage(
-                coverUrl = card.coverUrl,
-                label = card.track.album ?: card.track.title,
-                size = 64.dp,
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 12.dp),
-            ) {
-                Text(
-                    text = card.track.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = listOfNotNull(card.track.artist, card.sourceName)
-                        .joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = formatPosition(card.positionMs) + " / " +
-                        formatPosition(card.durationMs),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Button(onClick = card.onPlay) {
-                Text(text = "▶ " + playLabel)
+        Text(stringResource(R.string.home_continue_listening),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            CoverImage(coverUrl = card.coverUrl, label = card.track.album ?: card.track.title, size = 84.dp)
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(card.track.title, style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOfNotNull(card.track.artist, card.sourceName).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
+                    }
+                    androidx.compose.material3.IconButton(onClick = card.onPlay) {
+                        Box(Modifier.size(40.dp).background(accent, CircleShape), contentAlignment = Alignment.Center) {
+                            Glyph(Mark.Play, playLabel, MaterialTheme.colorScheme.onPrimary)
+                        }
+                    }
+                }
+                Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(4.dp)
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .24f), CircleShape)) {
+                    Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(accent, CircleShape))
+                }
+                Text(formatPosition(card.positionMs) + " / " + formatPosition(card.durationMs),
+                    Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall)
             }
         }
-        val fraction = if (card.durationMs > 0L) {
-            (card.positionMs.toFloat() / card.durationMs.toFloat())
-                .coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        androidx.compose.material3.LinearProgressIndicator(
-            progress = { fraction },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-        )
     }
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(
     session: Session,
+    featured: Boolean,
     title: String,
     albums: List<Album>,
     onAlbumClick: (Album) -> Unit,
@@ -491,23 +501,55 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).clickable(onClick = onViewAll),
             )
-            TextButton(onClick = onViewAll) {
-                Text(stringResource(R.string.common_view_all))
+            androidx.compose.material3.IconButton(onClick = onViewAll) {
+                Glyph(Mark.Right, stringResource(R.string.common_view_all), size = 18.dp)
             }
         }
     }
-    items(albums, key = { "$title-${it.id}" }) { album ->
-        AlbumRow(
-            album = album,
-            coverUrl = session.coverUrl(album.coverArtId),
-            onClick = { onAlbumClick(album) },
-        )
+    item(key = "albums-$title") {
+        LazyRow(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(bottom = 16.dp),
+        ) {
+            items(albums, key = { it.id }) { album ->
+                val edge = if (featured) 150.dp else 110.dp
+                Column(Modifier.width(edge).clickable { onAlbumClick(album) }) {
+                    CoverImage(session.coverUrl(album.coverArtId, sizePx = 480), album.name, size = edge)
+                    Text(album.name, modifier = Modifier.padding(top = 7.dp),
+                        style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    album.artist?.let { artist ->
+                        Text(artist, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
     }
 }
 
+
+private suspend fun Session.homeAlbums(
+    section: HomeSection, size: Int, offset: Int = 0,
+): NavidromeResult<List<Album>> {
+    if (section == HomeSection.STARRED) {
+        return when (val result = client.getStarred(server, credentials)) {
+            is NavidromeResult.Success -> NavidromeResult.Success(
+                result.value.albums.distinctBy { it.id }.drop(offset).take(size)
+            )
+            is NavidromeResult.Failure -> result
+        }
+    }
+    return client.getAlbumList(server, credentials, requireNotNull(section.albumListType),
+        size = size, offset = offset)
+}
 
 /**
  * Home section "view all" (spec section 7): the full paged album
@@ -532,16 +574,13 @@ private fun HomeSectionAllScreen(
 
     fun loadMore() {
         scope.launch {
-            val result = session.client.getAlbumList(
-                session.server, session.credentials,
-                section.albumListType, size = 100, offset = offset,
-            )
+            val result = session.homeAlbums(section, if (section == HomeSection.STARRED) Int.MAX_VALUE else 100, offset)
             when (result) {
                 is NavidromeResult.Success -> {
                     albums = (albums.orEmpty() + result.value)
                         .distinctBy { it.id }
                     offset += result.value.size
-                    if (result.value.size < 100) exhausted = true
+                    if (section == HomeSection.STARRED || result.value.size < 100) exhausted = true
                 }
                 is NavidromeResult.Failure -> error = result.message
             }
@@ -554,9 +593,7 @@ private fun HomeSectionAllScreen(
             modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onBack) {
-                Text(stringResource(R.string.common_back))
-            }
+            PlayerBackButton(onBack)
             Text(
                 text = stringResource(
                     R.string.home_section_all_title,
@@ -651,6 +688,9 @@ fun LibraryScreen(
     val current = category
     if (current == null) {
         LazyColumn(modifier = Modifier.fillMaxSize()) {
+            item { Text(stringResource(R.string.tab_library),
+                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.headlineMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
             items(LibraryCategory.entries, key = { it.name }) { entry ->
                 Row(
                     modifier = Modifier
@@ -659,23 +699,28 @@ fun LibraryScreen(
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = entry.icon,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(end = 16.dp),
-                    )
+                    Glyph(when (entry) {
+                        LibraryCategory.ALL_TRACKS -> Mark.Song
+                        LibraryCategory.ARTISTS -> Mark.Artist
+                        LibraryCategory.ALBUM_ARTISTS -> Mark.Artists
+                        LibraryCategory.ALBUMS -> Mark.Record
+                        LibraryCategory.GENRES -> Mark.Genre
+                        LibraryCategory.YEARS -> Mark.Calendar
+                        LibraryCategory.FAVORITES -> Mark.Heart
+                        LibraryCategory.RECENT -> Mark.Clock
+                        LibraryCategory.RATED -> Mark.Star
+                    }, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 16.dp))
                     Text(
                         text = stringResource(entry.titleRes),
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = "›",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Glyph(Mark.Right, color = MaterialTheme.colorScheme.onSurfaceVariant, size = 18.dp)
+                    }
+                    androidx.compose.material3.HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .1f),
                     )
-                }
             }
         }
         return
@@ -941,9 +986,7 @@ private fun LibraryCategoryScreen(
             modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onBack) {
-                Text(stringResource(R.string.common_back))
-            }
+            PlayerBackButton(onBack)
             Text(
                 text = stringResource(category.titleRes),
                 style = MaterialTheme.typography.titleMedium,
@@ -1077,13 +1120,9 @@ private fun LibraryCategoryScreen(
                         chosen != null -> Column(
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            TextButton(
-                                onClick = { selectedAlbumArtist = null },
-                            ) {
-                                Text(
-                                    stringResource(R.string.common_back) +
-                                        " · " + chosen,
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                PlayerBackButton { selectedAlbumArtist = null }
+                                Text(chosen, style = MaterialTheme.typography.titleMedium)
                             }
                             AlbumListView(
                                 session = session,
@@ -1164,16 +1203,10 @@ private fun LibraryCategoryScreen(
                         chosen != null -> Column(
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            TextButton(
-                                onClick = { selectedYear = null },
-                            ) {
-                                Text(
-                                    stringResource(R.string.common_back) +
-                                        " · " + stringResource(
-                                            R.string.library_year_label,
-                                            chosen,
-                                        ),
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                PlayerBackButton { selectedYear = null }
+                                Text(stringResource(R.string.library_year_label, chosen),
+                                    style = MaterialTheme.typography.titleMedium)
                             }
                             AlbumListView(
                                 session = session,
@@ -1451,9 +1484,7 @@ fun GenreTracksContent(
             modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onBack) {
-                Text(stringResource(R.string.common_back))
-            }
+            PlayerBackButton(onBack)
             Text(
                 text = genre,
                 style = MaterialTheme.typography.titleMedium,
@@ -1767,30 +1798,9 @@ fun SearchScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = state.query,
-            onValueChange = { state.query = it },
-            label = { Text(stringResource(R.string.search_label)) },
-            placeholder = {
-                Text(stringResource(R.string.search_placeholder))
-            },
-            singleLine = true,
-            trailingIcon = if (state.query.isNotEmpty()) {
-                {
-                    val clearLabel =
-                        stringResource(R.string.a11y_search_clear)
-                    TextButton(
-                        onClick = { state.query = "" },
-                    ) { Text("✕") }
-                }
-            } else {
-                null
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .focusRequester(focusRequester),
-        )
+        MusicSearchField(state.query, { state.query = it }, R.string.search_label,
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .focusRequester(focusRequester), hint = R.string.search_placeholder)
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
@@ -2374,8 +2384,7 @@ fun AlbumDetailScreen(
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val scope = rememberCoroutineScope()
     val albumListState = rememberLazyListState()
-    val albumCollapsed = albumListState.firstVisibleItemIndex > 0 ||
-        albumListState.firstVisibleItemScrollOffset > 120
+    val header = rememberDetailHeader(album.id, 120.dp)
     val ratingSavedTemplate = stringResource(R.string.rating_saved, 0)
     val ratingCleared = stringResource(R.string.rating_cleared)
 
@@ -2391,10 +2400,7 @@ fun AlbumDetailScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TextButton(
-            onClick = onBack,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        ) { Text(stringResource(R.string.common_back)) }
+        PlayerBackButton(onBack)
         when (val current = state) {
             is LoadState.Loading -> LoadingBox()
             is LoadState.Failed -> MessageBox(current.message)
@@ -2415,16 +2421,12 @@ fun AlbumDetailScreen(
                             detail.album.coverArtId, sizePx = 600,
                         ),
                         label = detail.album.name,
-                        size = if (albumCollapsed) 48.dp else 120.dp,
+                        size = header.artwork,
                     )
                     Column(modifier = Modifier.padding(start = 16.dp)) {
                         Text(
                             text = detail.album.name,
-                            style = if (albumCollapsed) {
-                                MaterialTheme.typography.titleMedium
-                            } else {
-                                MaterialTheme.typography.titleLarge
-                            },
+                            style = header.titleStyle(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2433,14 +2435,13 @@ fun AlbumDetailScreen(
                             detail.album.year?.toString(),
                             detail.album.genre,
                         ).joinToString(" · ")
-                        if (subtitle.isNotEmpty() && !albumCollapsed) {
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
+                        if (subtitle.isNotEmpty()) {
+                            header.Secondary {
+                                Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
-                        val totalSeconds = detail.tracks.sumOf {
-                            it.durationSeconds ?: 0L
+                        val totalSeconds = remember(detail.tracks) {
+                            detail.tracks.sumOf { it.durationSeconds ?: 0L }
                         }
                         Text(
                             text = stringResource(
@@ -2449,7 +2450,7 @@ fun AlbumDetailScreen(
                             ) + " · " + formatDuration(totalSeconds),
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        if (!albumCollapsed) {
+                        header.Secondary {
                         RatingStars(
                             rating = detail.album.rating,
                             onRate = { rating ->
@@ -2504,15 +2505,18 @@ fun AlbumDetailScreen(
                     Button(
                         onClick = { onPlayTracks(displayed, 0) },
                         enabled = displayed.isNotEmpty(),
-                    ) { Text(stringResource(R.string.common_play_all)) }
+                    ) {
+                        Glyph(Mark.Play, size = 18.dp)
+                        Text(stringResource(R.string.common_play_all), Modifier.padding(start = 6.dp))
+                    }
                     TextButton(
                         onClick = { actions.onShufflePlay(displayed) },
                         enabled = displayed.isNotEmpty(),
-                    ) { Text(stringResource(R.string.common_shuffle_play)) }
+                    ) { Glyph(Mark.Shuffle, stringResource(R.string.common_shuffle_play)) }
                     TextButton(
                         onClick = { onDownloadAll(detail.tracks) },
                         enabled = detail.tracks.isNotEmpty(),
-                    ) { Text(stringResource(R.string.album_download)) }
+                    ) { Glyph(Mark.Download, stringResource(R.string.album_download)) }
                     TextButton(
                         onClick = {
                             actions.onAddToPlaylistTracks(detail.tracks)
@@ -2643,7 +2647,7 @@ fun AlbumDetailScreen(
                         .mapNotNull { it.discNumber }.distinct()
                     LazyColumn(
                         state = albumListState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().nestedScroll(header),
                     ) {
                         var lastDisc: Int? = null
                         visibleTracks.forEachIndexed { index, track ->
@@ -2825,10 +2829,7 @@ fun ArtistDetailScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TextButton(
-            onClick = onBack,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        ) { Text(stringResource(R.string.common_back)) }
+        PlayerBackButton(onBack)
         when (val current = state) {
             is LoadState.Loading -> LoadingBox()
             is LoadState.Failed -> MessageBox(current.message)

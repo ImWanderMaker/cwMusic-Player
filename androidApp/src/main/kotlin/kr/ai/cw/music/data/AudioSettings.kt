@@ -69,6 +69,6 @@ data class UserEqPreset(
 /** Everything AudioEffects needs, read from SettingsStore. */
 data class AudioSettings(
     val eq: EqSettings = EqSettings(),
-    /** Automatic by default (spec 3.1). */
-    val replayGainMode: ReplayGainMode = ReplayGainMode.AUTO,
+    /** Off unless the listener selects a gain mode. */
+    val replayGainMode: ReplayGainMode = ReplayGainMode.OFF,
 )

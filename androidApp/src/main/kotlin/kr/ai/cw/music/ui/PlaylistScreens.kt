@@ -1,5 +1,7 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -147,10 +149,7 @@ fun PlaylistsScreen(
         )
     }
     val scope = rememberCoroutineScope()
-    val playlistListState = rememberLazyListState()
-    val playlistCollapsed =
-        playlistListState.firstVisibleItemIndex > 0 ||
-            playlistListState.firstVisibleItemScrollOffset > 120
+
     val coverUpdated = stringResource(R.string.playlists_cover_updated)
     val coverUnconfirmed =
         stringResource(R.string.playlists_cover_unconfirmed)
@@ -303,17 +302,8 @@ fun PlaylistsScreen(
                     }
                 }
             }
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = {
-                    Text(stringResource(R.string.playlists_search_label))
-                },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            )
+            MusicSearchField(query, { query = it }, R.string.playlists_search_label,
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
             SortControls(
                 options = listOf(
                     SortKeys.NAME, SortKeys.CREATED,
@@ -509,7 +499,7 @@ fun PlaylistsScreen(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp),
-        ) { Text("+") }
+         ) { Glyph(Mark.Plus, stringResource(R.string.playlists_create)) }
     }
 
     if (showCreate) {
@@ -673,9 +663,8 @@ private fun PlaylistMenuButton(menu: PlaylistMenuCallbacks) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         val menuLabel = stringResource(R.string.a11y_playlist_menu)
-        Text(
-            text = "⋮",
-            style = MaterialTheme.typography.titleMedium,
+        Glyph(
+            mark = Mark.More,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .clickable { expanded = true }
@@ -999,9 +988,7 @@ fun PlaylistDetailScreen(
         )
     }
     val playlistListState = rememberLazyListState()
-    val playlistCollapsed =
-        playlistListState.firstVisibleItemIndex > 0 ||
-            playlistListState.firstVisibleItemScrollOffset > 120
+    val header = rememberDetailHeader(playlist.id, 96.dp)
     // Local order while dragging; committed on drag end.
     var dragOrder by remember(session, playlist.id) {
         mutableStateOf<List<Track>?>(null)
@@ -1012,9 +999,7 @@ fun PlaylistDetailScreen(
     val dragState = remember(session, playlist.id) {
         ReorderDragState()
     }
-    var dragRowHeightPx by remember(session, playlist.id) {
-        mutableFloatStateOf(180f)
-    }
+
     var listRootY by remember(session, playlist.id) {
         mutableFloatStateOf(0f)
     }
@@ -1132,10 +1117,7 @@ fun PlaylistDetailScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TextButton(
-            onClick = onBack,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        ) { Text(stringResource(R.string.common_back)) }
+        PlayerBackButton(onBack)
         error?.let { message ->
             Text(
                 text = message,
@@ -1169,21 +1151,17 @@ fun PlaylistDetailScreen(
                             collageCoverArtIds(current.tracks)
                                 .map { session.coverUrl(it, sizePx = 150) },
                         label = current.playlist.name,
-                        size = if (playlistCollapsed) 48.dp else 96.dp,
+                        size = header.artwork,
                     )
                     Column(modifier = Modifier.padding(start = 16.dp)) {
                         Text(
                             text = current.playlist.name,
-                            style = if (playlistCollapsed) {
-                                MaterialTheme.typography.titleMedium
-                            } else {
-                                MaterialTheme.typography.titleLarge
-                            },
+                            style = header.titleStyle(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val totalSeconds = current.tracks.sumOf {
-                            it.durationSeconds ?: 0L
+                        val totalSeconds = remember(current.tracks) {
+                            current.tracks.sumOf { it.durationSeconds ?: 0L }
                         }
                         val subtitle = listOfNotNull(
                             current.playlist.owner,
@@ -1211,14 +1189,14 @@ fun PlaylistDetailScreen(
                             style = MaterialTheme.typography.bodySmall,
                         )
                         val playlistComment = current.playlist.comment
-                        if (!playlistComment.isNullOrBlank() &&
-                            !playlistCollapsed
-                        ) {
-                            Text(
-                                text = playlistComment,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
+                        if (!playlistComment.isNullOrBlank()) {
+                            header.Secondary {
+                                Text(
+                                    text = playlistComment,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1230,18 +1208,19 @@ fun PlaylistDetailScreen(
                     Button(
                         onClick = { onPlayTracks(displayed, 0) },
                         enabled = displayed.isNotEmpty(),
-                    ) { Text(stringResource(R.string.common_play_all)) }
+                    ) {
+                        Glyph(Mark.Play, size = 18.dp)
+                        Text(stringResource(R.string.common_play_all), Modifier.padding(start = 6.dp))
+                    }
                     TextButton(
                         onClick = { actions.onShufflePlay(displayed) },
                         enabled = displayed.isNotEmpty(),
-                    ) { Text(stringResource(R.string.common_shuffle_play)) }
+                    ) { Glyph(Mark.Shuffle, stringResource(R.string.common_shuffle_play)) }
                     TextButton(
                         onClick = { onDownloadAll(current.tracks) },
                         enabled = current.tracks.isNotEmpty(),
                     ) {
-                        Text(
-                            stringResource(R.string.playlists_download_all),
-                        )
+                        Glyph(Mark.Download, stringResource(R.string.playlists_download_all))
                     }
                     if (!current.playlist.readOnly) {
                         TextButton(onClick = { showAddTracks = true }) {
@@ -1426,12 +1405,11 @@ fun PlaylistDetailScreen(
                     // changes on every swap, disposing the
                     // dragged row and killing the gesture
                     // after one step.
-                    // Key+track in one snapshot list (see
-                    // QueueScreen): a separate key list
-                    // indexed by position can be queried
-                    // with new indices through a stale
-                    // lambda when the list grows.
-                    val keyedTracks = run {
+                    // (key, track) pairs in one snapshot, same
+                    // as the queue: a separate key list looked
+                    // up by index can go out of bounds when
+                    // the track list changes size.
+                    val keyedTracks = remember(visibleTracks) {
                         val seen = mutableMapOf<String, Int>()
                         visibleTracks.map { track ->
                             val occurrence =
@@ -1458,34 +1436,8 @@ fun PlaylistDetailScreen(
                     val currentCount by rememberUpdatedState(
                         visibleTracks.size,
                     )
-                    val currentRowHeight by rememberUpdatedState(
-                        dragRowHeightPx,
-                    )
-                    // Hold near the top/bottom edge (moving
-                    // toward it) to keep scrolling through
-                    // long lists; compensation is exact and
-                    // anti-windup lives in ReorderDragState.
-                    LaunchedEffect(
-                        dragState.autoScrollDir,
-                        dragState.isDragging,
-                    ) {
-                        val dir = dragState.autoScrollDir
-                        if (dir == 0 || !dragState.isDragging) {
-                            return@LaunchedEffect
-                        }
-                        while (true) {
-                            delay(16)
-                            val consumed =
-                                playlistListState.scrollBy(dir * 24f)
-                            if (consumed == 0f) break
-                            dragState.onAutoScrollConsumed(
-                                consumed,
-                                currentCount,
-                                currentRowHeight,
-                                currentMove,
-                            )
-                            if (dragState.autoScrollDir == 0) break
-                        }
+                    LaunchedEffect(dragState.autoScrollDir, dragState.isDragging) {
+                        dragState.scrollAtEdge(playlistListState, { currentCount }) { from, to -> currentMove(from, to) }
                     }
                     LazyColumn(
                         state = playlistListState,
@@ -1495,6 +1447,7 @@ fun PlaylistDetailScreen(
                         userScrollEnabled = !dragState.isDragging,
                         modifier = Modifier
                             .fillMaxSize()
+                            .nestedScroll(header)
                             .onGloballyPositioned { coordinates ->
                                 listRootY =
                                     coordinates.positionInRoot().y
@@ -1556,21 +1509,10 @@ fun PlaylistDetailScreen(
                                         },
                                     )
                                     .fillMaxWidth()
-                                    .onSizeChanged { size ->
-                                        if (size.height > 0) {
-                                            dragRowHeightPx =
-                                                size.height.toFloat()
-                                        }
-                                    }
-                                    .dragLifted(isDraggedRow)
                                     .graphicsLayer {
-                                        translationY =
-                                            if (isDraggedRow) {
-                                                dragState.residualPx
-                                            } else {
-                                                0f
-                                            }
-                                    },
+                                        translationY = if (isDraggedRow) dragState.residualPx else 0f
+                                    }
+                                    .dragLifted(isDraggedRow),
                                 verticalAlignment =
                                     Alignment.CenterVertically,
                             ) {
@@ -1647,7 +1589,7 @@ fun PlaylistDetailScreen(
                                                 // Full reset inside
                                                 // start(): no offset
                                                 // survives a re-grab.
-                                                dragState.start(index)
+                                                dragState.start(index, playlistListState)
                                             } else if (!dragState
                                                     .hasMoved
                                             ) {
@@ -1665,8 +1607,7 @@ fun PlaylistDetailScreen(
                                                     listHeightPx,
                                                 itemCount =
                                                     visibleTracks.size,
-                                                rowHeightPx =
-                                                    dragRowHeightPx,
+                                                list = playlistListState,
                                                 move = moveDragged,
                                             )
                                         },
@@ -1781,7 +1722,7 @@ fun PlaylistDetailScreen(
  * measured row height; the new order is committed on release.
  */
 @Composable
-private fun DragHandle(
+internal fun DragHandle(
     lifted: Boolean,
     onPressedChange: (Boolean) -> Unit,
     onDrag: (Float, Float) -> Unit,
@@ -1924,19 +1865,7 @@ private fun AddTracksToPlaylistDialog(
                         modifier = Modifier.padding(bottom = 8.dp),
                     )
                 }
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = {
-                        Text(
-                            stringResource(
-                                R.string.playlists_search_songs,
-                            ),
-                        )
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                MusicSearchField(query, { query = it }, R.string.playlists_search_songs, Modifier.fillMaxWidth())
                 searchTracks.take(8).forEach { track ->
                     Row(
                         modifier = Modifier

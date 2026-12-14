@@ -2,7 +2,7 @@ package kr.ai.cw.music.shared.model
 
 /** Which kind of music server an account belongs to (spec section 2). */
 enum class ServerKind {
-    /** cw Music: fixed address, address field hidden in the UI. */
+    /** cwMusic: fixed address, address field hidden in the UI. */
     CW_MUSIC,
 
     /** Any other Navidrome server: user enters name and address. */
@@ -21,7 +21,7 @@ data class MusicServer(
 ) {
     companion object {
         const val CW_MUSIC_BASE_URL: String = "https://music.cw.ai.kr"
-        const val CW_MUSIC_NAME: String = "cw Music"
+        const val CW_MUSIC_NAME: String = "cwMusic"
 
         fun cwMusic(): MusicServer =
             MusicServer(name = CW_MUSIC_NAME, baseUrl = CW_MUSIC_BASE_URL, kind = ServerKind.CW_MUSIC)
@@ -116,6 +116,7 @@ data class Track(
     val composer: String? = null,
     val created: String? = null,
     val played: String? = null,
+    val libraryPath: String? = null,
 )
 
 /** ReplayGain mode (spec section 3.1): automatic is the default. */

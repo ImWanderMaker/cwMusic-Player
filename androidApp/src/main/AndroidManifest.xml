@@ -33,7 +33,7 @@
       Cleartext is allowed so user-registered generic Navidrome servers on
       plain HTTP can work. The app warns and requires explicit consent
       before the first request to an HTTP server (spec section 9.8).
-      cw Music always uses HTTPS.
+      cwMusic always uses HTTPS.
     -->
     <application
         android:allowBackup="false"

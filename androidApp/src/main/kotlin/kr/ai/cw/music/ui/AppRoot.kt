@@ -1,5 +1,10 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberUpdatedState
+
 import kr.ai.cw.music.R
 import kr.ai.cw.music.playback.PlaybackService
 import kr.ai.cw.music.data.StartScreen
@@ -1389,7 +1394,8 @@ private fun AppContent(
     // reporting here is correct; offline reports are queued and
     // flushed when back online (spec 4.3).
     val playingTrack = playback.currentTrack
-    LaunchedEffect(playingTrack?.id, currentAccount.id, offlineMode) {
+    val playSequence = playback.playSequence
+    LaunchedEffect(playingTrack?.id, currentAccount.id, offlineMode, playSequence) {
         val track = playingTrack ?: return@LaunchedEffect
         // Scanned local-only files have no server identity;
         // never report them to the server.
@@ -1420,19 +1426,12 @@ private fun AppContent(
                 submission = false, timeMs = System.currentTimeMillis(),
             )
         }
-        var reported = false
-        while (true) {
+        while (playSequence == playback.playSequence) {
             playback.refreshPosition()
             val durationMs = playback.durationMs.takeIf { it > 0L }
                 ?: track.durationSeconds?.times(1000L)
             if (durationMs != null && durationMs > 0L) {
-                val thresholdMs = minOf(durationMs / 2, 240_000L)
-                // Repeat-one / restart: count the next play again.
-                if (reported && playback.positionMs < thresholdMs / 2) {
-                    reported = false
-                }
-                if (!reported && playback.positionMs >= thresholdMs) {
-                    reported = true
+                if (playback.claimListen(playSequence, durationMs)) {
                     val item = PendingScrobble(
                         accountId = currentAccount.id,
                         trackId = track.id,
@@ -2282,7 +2281,7 @@ private fun AppContent(
                         settingsStore.cacheLimitGb = 5
                     }
                     "THEME" -> {
-                        onThemeModeChange(ThemeMode.SYSTEM)
+                        onThemeModeChange(ThemeMode.BLACK)
                         onAccentPresetChange(AccentPreset.ORANGE)
                         keepScreenOn = false
                         settingsStore.keepScreenOn = false
@@ -2371,11 +2370,13 @@ private fun AppContent(
                         settingsStore.externalLyricsChoice = enabled
                     },
                     onShare = { request -> shareRequest = request },
-                    downloadedSizeBytes = { track ->
-                        downloadManager.downloadsFor(session.server)
-                            .firstOrNull { it.track.id == track.id }
-                            ?.sizeBytes
-                    },
+                    menuFor = { track ->
+                    val actions = trackMenu(track)
+                    actions.copy(
+                        onGoArtist = actions.onGoArtist?.let { go -> { onClose(); go() } },
+                        onGoAlbum = actions.onGoAlbum?.let { go -> { onClose(); go() } },
+                    )
+                },
                     isDownloaded = current?.let {
                         downloadManager.isDownloaded(
                             session.server, it.id,
@@ -2442,6 +2443,10 @@ private fun AppContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val accountHint = stringResource(R.string.top_account_hint)
+                Box(Modifier.padding(end = 10.dp).size(28.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Glyph(Mark.Record, color = MaterialTheme.colorScheme.background, size = 19.dp)
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -2450,13 +2455,15 @@ private fun AppContent(
                         },
                 ) {
                     Text(
-                        text = session.server.name,
+                        text = if (tab == Tab.HOME && detailStack.isEmpty()) stringResource(R.string.app_name) else session.server.name,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = session.credentials.username,
+                        text = if (tab == Tab.HOME && detailStack.isEmpty())
+                            session.server.name + " · " + session.credentials.username else session.credentials.username,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -2471,9 +2478,7 @@ private fun AppContent(
                     )
                 }
                 // Settings entry (spec 9.1); logout lives there now.
-                TextButton(onClick = { showSettings = true }) {
-                    Text(stringResource(R.string.top_settings))
-                }
+                DeckButton(Mark.Gear, stringResource(R.string.top_settings)) { showSettings = true }
             }
         },
         bottomBar = {
@@ -2503,6 +2508,7 @@ private fun AppContent(
                         playback = playback,
                         offlineMode = offlineMode,
                         onOpenPlayer = { showPlayer = true },
+                        menuFor = { trackMenu(it) },
                         onClose = {
                             // Close pauses local playback and shows
                             // the continue card (spec UI-03);
@@ -2515,7 +2521,7 @@ private fun AppContent(
                     )
                 }
                 if (!wideWindow) {
-                NavigationBar {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                     Tab.entries.forEach { item ->
                         NavigationBarItem(
                             selected = tab == item && detailStack.isEmpty(),
@@ -2523,10 +2529,22 @@ private fun AppContent(
                                 tab = item
                                 detailStack = emptyList()
                             },
-                            // TODO(phase 5): proper icons; text labels
-                            // keep us free of a new icon dependency.
-                            icon = { Text(stringResource(item.labelRes)) },
-                            label = { Text(stringResource(item.labelRes)) },
+                            icon = {
+                                Glyph(when (item) {
+                                    Tab.HOME -> Mark.Home
+                                    Tab.SEARCH -> Mark.Search
+                                    Tab.LIBRARY -> Mark.Library
+                                    Tab.PLAYLISTS -> Mark.Playlist
+                                    Tab.DOWNLOADS -> Mark.Download
+                                }, solid = item == Tab.HOME && tab == item && detailStack.isEmpty())
+                            },
+                            label = { Text(stringResource(item.labelRes), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall) },
+                            colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                            ),
                         )
                     }
                 }
@@ -2550,11 +2568,21 @@ private fun AppContent(
                                 detailStack = emptyList()
                             },
                             icon = {
-                                Text(stringResource(item.labelRes))
+                                Glyph(when (item) {
+                                    Tab.HOME -> Mark.Home
+                                    Tab.SEARCH -> Mark.Search
+                                    Tab.LIBRARY -> Mark.Library
+                                    Tab.PLAYLISTS -> Mark.Playlist
+                                    Tab.DOWNLOADS -> Mark.Download
+                                }, solid = item == Tab.HOME && tab == item && detailStack.isEmpty())
                             },
-                            label = {
-                                Text(stringResource(item.labelRes))
-                            },
+                            label = { Text(stringResource(item.labelRes), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall) },
+                            colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                            ),
                         )
                     }
                 }
@@ -2673,6 +2701,10 @@ private fun AppContent(
                     )
                     tab == Tab.HOME -> HomeScreen(
                         session = session,
+                        syncVersion = libraryStatus.lastSyncMs,
+                        libraryStore = librarySyncStore,
+                        activeTrack = playback.currentTrack,
+                        onSmartPlay = ::playTracks,
                         sections = homeSections,
                         continueListening = playback.currentTrack
                             ?.takeIf {
@@ -2870,12 +2902,14 @@ private fun SplashScreen() {
  * No heart/download buttons here (spec 7).
  */
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun MiniPlayer(
     session: Session,
     playback: PlaybackController,
     offlineMode: Boolean,
     onOpenPlayer: () -> Unit,
     onClose: () -> Unit,
+    menuFor: (Track) -> TrackMenuActions,
 ) {
     val track = playback.currentTrack ?: return
 
@@ -2887,11 +2921,42 @@ private fun MiniPlayer(
     }
 
     val openPlayerLabel = stringResource(R.string.a11y_open_player)
+    var expanded by remember(track.id) { mutableStateOf(false) }
+    var rating by remember(track.id) { mutableStateOf(false) }
+    val open by rememberUpdatedState(onOpenPlayer)
+    val close by rememberUpdatedState(onClose)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = openPlayerLabel, onClick = onOpenPlayer)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .pointerInput(playback, track.id) {
+                val threshold = 32.dp.toPx()
+                var dx = 0f
+                var dy = 0f
+                detectDragGestures(
+                    onDragStart = { dx = 0f; dy = 0f },
+                    onDragEnd = {
+                        when {
+                            kotlin.math.abs(dx) > kotlin.math.abs(dy) -> {
+                                if (dx < -threshold) playback.next()
+                                if (dx > threshold) playback.previous()
+                            }
+                            dy < -threshold -> open()
+                            dy > threshold -> close()
+                        }
+                    },
+                ) { change, delta ->
+                    change.consume()
+                    dx += delta.x
+                    dy += delta.y
+                }
+            }
+            .combinedClickable(
+                onClickLabel = openPlayerLabel,
+                onClick = onOpenPlayer,
+                onLongClick = { expanded = true },
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // Remembered: coverUrl() mints a fresh auth token per
@@ -2902,7 +2967,7 @@ private fun MiniPlayer(
             }
             CoverImage(
                 coverUrl = miniCoverUrl,
-                label = track.album ?: track.title,
+                label = track.album ?: track.title, size = 44.dp,
             )
             Column(
                 modifier = Modifier
@@ -2933,33 +2998,12 @@ private fun MiniPlayer(
                 },
             )
             val nextLabel = stringResource(R.string.a11y_next)
-            TextButton(
-                onClick = { playback.previous() },
-                modifier = Modifier.semantics {
-                    contentDescription = previousLabel
-                },
-            ) { Text("⏮") }
-            TextButton(
-                onClick = { playback.togglePlayPause() },
-                modifier = Modifier.semantics {
-                    contentDescription = playPauseLabel
-                },
-            ) {
-                Text(if (playback.isPlaying) "❚❚" else "▶")
+            DeckButton(Mark.Previous, previousLabel) { playback.previous() }
+            DeckButton(if (playback.isPlaying) Mark.Pause else Mark.Play, playPauseLabel, active = true) {
+                playback.togglePlayPause()
             }
-            TextButton(
-                onClick = { playback.next() },
-                modifier = Modifier.semantics {
-                    contentDescription = nextLabel
-                },
-            ) { Text("⏭") }
-            val closeLabel = stringResource(R.string.a11y_close_mini_player)
-            TextButton(
-                onClick = onClose,
-                modifier = Modifier.semantics {
-                    contentDescription = closeLabel
-                },
-            ) { Text("⌄") }
+            DeckButton(Mark.Next, nextLabel) { playback.next() }
+            DeckButton(Mark.Down, stringResource(R.string.a11y_close_mini_player), click = onClose)
         }
         val fraction = if (playback.durationMs > 0L) {
             (playback.positionMs.toFloat() / playback.durationMs.toFloat())
@@ -2973,6 +3017,25 @@ private fun MiniPlayer(
                 .fillMaxWidth()
                 .padding(top = 8.dp),
         )
+    if (expanded || rating) {
+        val actions = menuFor(track)
+        TrackMenu(
+            actions = actions,
+            starred = actions.isStarred,
+            expanded = expanded,
+            onDismiss = { expanded = false },
+            onRatingRequest = { rating = true },
+            onStarToggled = { /* AppRoot owns starredOverrides. */ },
+        )
+        if (rating) {
+            RatingDialog(
+                title = track.title,
+                rating = actions.rating ?: track.rating,
+                onDismiss = { rating = false },
+                onRate = { actions.onRate?.invoke(it) },
+            )
+        }
+    }
     }
 }
 

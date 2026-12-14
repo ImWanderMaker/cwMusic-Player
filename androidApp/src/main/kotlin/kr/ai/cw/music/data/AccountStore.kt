@@ -153,7 +153,7 @@ class AccountStore(context: Context) {
             return null
         }
         return SavedAccount(
-            // Display name is always "cw Music" (lowercase cw, no
+            // Display name is always "cwMusic" (lowercase cw, no
             // address shown), even for accounts saved by older builds.
             server = MusicServer(
                 name = if (kind == ServerKind.CW_MUSIC) {

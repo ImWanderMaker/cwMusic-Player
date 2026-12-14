@@ -1,5 +1,7 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.foundation.layout.aspectRatio
+
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.border
@@ -562,13 +564,8 @@ private fun TvNowPlaying(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(380.dp)
-                    .clip(CircleShape)
-                    .graphicsLayer { rotationZ = angle },
-                contentAlignment = Alignment.Center,
-            ) {
+            Box(Modifier.width(380.dp).aspectRatio(1f), contentAlignment = Alignment.Center) {
+                VinylSurface(Modifier.fillMaxSize())
                 CoverImage(
                     coverUrl = if (offlineMode) {
                         null
@@ -576,8 +573,10 @@ private fun TvNowPlaying(
                         session.coverUrl(track.coverArtId, sizePx = 800)
                     },
                     label = track.album ?: track.title,
-                    size = 380.dp,
+                    size = 0.dp,
+                    modifier = Modifier.fillMaxSize(.44f).clip(CircleShape).graphicsLayer { rotationZ = angle },
                 )
+                Box(Modifier.fillMaxSize(.032f).background(androidx.compose.ui.graphics.Color.Black, CircleShape))
             }
             Text(
                 text = track.title,
@@ -603,18 +602,11 @@ private fun TvNowPlaying(
                 modifier = Modifier.padding(top = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { playback.previous() }) {
-                    Text("⏮", style = MaterialTheme.typography.headlineMedium)
-                }
-                TextButton(onClick = { playback.togglePlayPause() }) {
-                    Text(
-                        text = if (playback.isPlaying) "❚❚" else "▶",
-                        style = MaterialTheme.typography.headlineLarge,
-                    )
-                }
-                TextButton(onClick = { playback.next() }) {
-                    Text("⏭", style = MaterialTheme.typography.headlineMedium)
-                }
+                DeckButton(Mark.Previous, stringResource(R.string.a11y_previous)) { playback.previous() }
+                DeckButton(if (playback.isPlaying) Mark.Pause else Mark.Play,
+                    stringResource(if (playback.isPlaying) R.string.a11y_pause else R.string.a11y_play),
+                    big = true) { playback.togglePlayPause() }
+                DeckButton(Mark.Next, stringResource(R.string.a11y_next)) { playback.next() }
             }
             Text(
                 text = stringResource(
