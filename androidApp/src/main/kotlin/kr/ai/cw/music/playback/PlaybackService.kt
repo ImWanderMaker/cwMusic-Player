@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kr.ai.cw.music.MainActivity
 import kr.ai.cw.music.data.AccountStore
 import kr.ai.cw.music.data.DownloadManager
@@ -123,7 +124,9 @@ class PlaybackService : MediaLibraryService() {
     }
     private var lastSearchTracks: List<Track> = emptyList()
     private var audioDeviceCallback: AudioDeviceCallback? = null
-    private var lastWidgetCoverKey: String? = null
+    private var engine: Player? = null
+    private val widgetWrites = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var widgetRevision = 0L
     private val widgetTick = object : Runnable {
         override fun run() {
             publishWidgetState()
@@ -157,6 +160,7 @@ class PlaybackService : MediaLibraryService() {
                     .setDataSourceFactory(StreamCache.dataSourceFactory(this)),
             )
             .build()
+        engine = player
         effects = AudioEffects(player)
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(
@@ -229,7 +233,7 @@ class PlaybackService : MediaLibraryService() {
         )
         mediaSession = MediaLibrarySession.Builder(
             this,
-            player,
+            ArtworkPlayer(player, this, scope, ::writeWidgetCover),
             LibraryCallback(),
         )
             .setSessionActivity(sessionActivity)
@@ -358,7 +362,7 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun updateCustomLayout() {
         val session = mediaSession ?: return
-        val player = session.player
+        val player = engine ?: return
         val track = player.currentMediaItem?.let {
             mediaItemToTrack(it)
         }
@@ -467,6 +471,7 @@ class PlaybackService : MediaLibraryService() {
             release()
         }
         mediaSession = null
+        engine = null
         scope.cancel()
         try {
             client.close()
@@ -482,7 +487,7 @@ class PlaybackService : MediaLibraryService() {
      * (spec 3.1) and composing the user volume.
      */
     private fun applyAudioSettings() {
-        val player = mediaSession?.player ?: return
+        val player = engine ?: return
         // maxSeekToPreviousPositionMs is builder-only in
         // Media3 1.5.1; it is applied when the player is
         // created and in the controller's previous() logic.
@@ -554,7 +559,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun publishWidgetState() {
-        val player = mediaSession?.player
+        val player = engine
         val item = player?.currentMediaItem
         val metadata = item?.mediaMetadata
         val track = item?.let { mediaItemToTrack(it) }
@@ -578,84 +583,37 @@ class PlaybackService : MediaLibraryService() {
             qualityLabel = quality,
             isLocal = isLocal,
         )
-        refreshWidgetCover(item, track)
     }
 
-    /**
-     * Widget cover (spec UI-12): the artwork bitmap is cached to
-     * a private file for RemoteViews. The token-bearing artwork
-     * URL itself is never persisted. Local downloads use the
-     * file's embedded picture; no cover clears the cached file so
-     * the previous track's art never lingers.
-     */
-    private fun refreshWidgetCover(
-        item: MediaItem?,
-        track: Track?,
-    ) {
-        val key = track?.id
-        if (key == lastWidgetCoverKey) return
-        lastWidgetCoverKey = key
-        val artworkUri = item?.mediaMetadata?.artworkUri
-        val localUri = item?.localConfiguration?.uri
-            ?.takeIf { it.scheme == "file" || it.scheme == "content" }
+    // Use the same bounded image as the session, without a second network request.
+    private fun writeWidgetCover(bytes: ByteArray?) {
+        val revision = ++widgetRevision
         scope.launch {
-            val bitmap = try {
-                when {
-                    localUri != null -> {
-                        val retriever =
-                            android.media.MediaMetadataRetriever()
+            widgetWrites.withLock {
+                if (revision != widgetRevision) return@withLock
+                try {
+                    val file = PlayerWidgetState.coverFile(this@PlaybackService)
+                    val image = bytes?.let {
+                        android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)
+                    }
+                    if (image == null) {
+                        file.delete()
+                    } else {
+                        val scaled = android.graphics.Bitmap.createScaledBitmap(image, 256, 256, true)
                         try {
-                            retriever.setDataSource(
-                                this@PlaybackService, localUri,
-                            )
-                            retriever.embeddedPicture?.let { bytes ->
-                                android.graphics.BitmapFactory
-                                    .decodeByteArray(bytes, 0, bytes.size)
+                            file.outputStream().use { out ->
+                                scaled.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
                             }
                         } finally {
-                            retriever.release()
+                            if (scaled !== image) scaled.recycle()
+                            image.recycle()
                         }
                     }
-                    artworkUri != null -> {
-                        val connection = java.net.URL(
-                            artworkUri.toString(),
-                        ).openConnection()
-                            as java.net.HttpURLConnection
-                        connection.connectTimeout = 10_000
-                        connection.readTimeout = 10_000
-                        try {
-                            connection.inputStream.use { input ->
-                                android.graphics.BitmapFactory
-                                    .decodeStream(input)
-                            }
-                        } finally {
-                            connection.disconnect()
-                        }
-                    }
-                    else -> null
+                } catch (_: Exception) {
+                    // A widget file failure must not affect playback.
                 }
-            } catch (e: Exception) {
-                null
+                if (revision == widgetRevision) PlayerWidgetState.refresh(this@PlaybackService)
             }
-            if (lastWidgetCoverKey != key) return@launch
-            try {
-                val file = PlayerWidgetState.coverFile(this@PlaybackService)
-                if (bitmap != null) {
-                    val scaled = android.graphics.Bitmap
-                        .createScaledBitmap(bitmap, 256, 256, true)
-                    file.outputStream().use { out ->
-                        scaled.compress(
-                            android.graphics.Bitmap.CompressFormat.PNG,
-                            100, out,
-                        )
-                    }
-                } else if (file.exists()) {
-                    file.delete()
-                }
-            } catch (e: Exception) {
-                // Widget falls back to its placeholder.
-            }
-            PlayerWidgetState.refresh(this@PlaybackService)
         }
     }
 
