@@ -1531,7 +1531,7 @@ fun QueueScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.padding(
-                                        start = 76.dp,
+                                        start = 60.dp,
                                         bottom = 4.dp,
                                     ),
                                 )
@@ -1600,7 +1600,7 @@ private fun QueueEditButton(
 ) {
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(32.dp, 48.dp)
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
@@ -1667,6 +1667,6 @@ private fun QueueDragHandle(
                 }
             }
             .semantics { contentDescription = dragLabel }
-            .padding(horizontal = 6.dp, vertical = 12.dp),
+            .padding(horizontal = 4.dp, vertical = 12.dp),
     )
 }

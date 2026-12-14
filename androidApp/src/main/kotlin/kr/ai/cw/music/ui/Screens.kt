@@ -288,21 +288,6 @@ fun HomeScreen(
             .fillMaxSize()
             .nestedScroll(pullConnection),
     ) {
-        fun androidx.compose.foundation.lazy.LazyListScope.recommendations() {
-            item(key = "smart-play") {
-                SmartPlayShelf(session, mix, { reload++ }, onSmartPlay)
-            }
-        }
-        val smartFirst = ordered.firstOrNull() == HomeSection.SMART
-        if (smartFirst) recommendations()
-        if (continueListening != null) {
-            item(key = "resume") { ContinueListeningCard(continueListening) }
-        }
-        if (current is LoadState.Failed) {
-            item { Text(current.message, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-        } else if (current is LoadState.Loading) {
-            item { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        }
         if (pullDistance > 24f) {
             item(key = "home-pull") {
                 Text(
@@ -320,9 +305,19 @@ fun HomeScreen(
                 )
             }
         }
+        if (continueListening != null) {
+            item(key = "resume") { ContinueListeningCard(continueListening) }
+        }
+        if (current is LoadState.Failed) {
+            item { Text(current.message, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        } else if (current is LoadState.Loading) {
+            item { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        }
         ordered.forEach { section ->
             if (section == HomeSection.SMART) {
-                if (!smartFirst) recommendations()
+                item(key = "smart-play") {
+                    SmartPlayShelf(session, mix, { reload++ }, onSmartPlay)
+                }
                 return@forEach
             }
             if (section == HomeSection.STARRED && data[section].isNullOrEmpty() &&

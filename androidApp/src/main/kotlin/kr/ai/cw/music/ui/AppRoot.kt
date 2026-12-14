@@ -2350,7 +2350,12 @@ private fun AppContent(
                 downloadManager.isDownloaded(session.server, track.id)
             },
             onBack = { showQueue = false },
-            onTrackMenu = { track -> trackMenu(track) },
+            onTrackMenu = { track ->
+                val actions = trackMenu(track)
+                if (actions.isDownloaded) {
+                    actions.copy(onToggleDownload = { confirmDeleteDownload = track })
+                } else actions
+            },
         )
         return
     }

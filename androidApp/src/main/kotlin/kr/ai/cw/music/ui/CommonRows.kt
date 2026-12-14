@@ -763,7 +763,7 @@ fun TrackRow(
                     }
                 },
             )
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(start = if (compact) 8.dp else 12.dp, end = if (compact) 0.dp else 12.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selectionMode) {
@@ -791,7 +791,7 @@ fun TrackRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(start = 12.dp),
+                .padding(start = if (compact) 8.dp else 12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -861,20 +861,21 @@ fun TrackRow(
                         action?.invoke()
                     }
                     .semantics { contentDescription = favoriteLabel }
-                    .padding(if (compact) 9.dp else 13.dp),
+                    .padding(horizontal = if (compact) 5.dp else 13.dp, vertical = 13.dp),
             )
         }
         val saved = isDownloaded || menuActions?.isDownloaded == true
         val toggle = menuActions?.onToggleDownload
-        if (saved || (!compact && !selectionMode && toggle != null)) {
-            val action = if (!selectionMode && !compact) toggle else null
+        if (saved || (!selectionMode && toggle != null)) {
+            val action = if (!selectionMode) toggle else null
             val label = stringResource(when {
                 saved && action != null -> R.string.player_download_delete
                 saved -> R.string.a11y_downloaded
                 else -> R.string.player_download_start
             })
             Box(Modifier.then(if (action != null) Modifier.clickable(onClick = action) else Modifier)
-                .size(if (action != null) 48.dp else 26.dp), contentAlignment = Alignment.Center) {
+                .size(width = if (compact) 32.dp else if (action != null) 48.dp else 26.dp,
+                    height = if (compact || action != null) 48.dp else 26.dp), contentAlignment = Alignment.Center) {
                 if (saved) {
                     Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(38)),
                         contentAlignment = Alignment.Center) {
@@ -892,7 +893,7 @@ fun TrackRow(
                     modifier = Modifier
                         .clickable { menuExpanded = true }
                         .semantics { contentDescription = menuLabel }
-                        .padding(if (compact) 9.dp else 12.dp),
+                        .padding(horizontal = if (compact) 3.dp else 12.dp, vertical = 12.dp),
                 )
                 TrackMenu(
                     actions = menuActions,
