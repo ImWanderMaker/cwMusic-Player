@@ -494,7 +494,7 @@ private fun CompletedList(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        modifier = Modifier.padding(start = 72.dp, end = 12.dp, bottom = 4.dp)
+                        modifier = Modifier.padding(start = TrackTextStart, end = 12.dp, bottom = 4.dp)
                             .horizontalScroll(rememberScrollState()),
                     )
                 }

@@ -1523,7 +1523,7 @@ fun QueueScreen(
                                             selectedIndexes + index
                                         }
                                 },
-                                compact = true,
+                                smallTitle = true,
                             )
                             if (track.id in playback.autoSelectedIds) {
                                 Text(
@@ -1531,13 +1531,13 @@ fun QueueScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.padding(
-                                        start = 60.dp,
+                                        start = TrackTextStart,
                                         bottom = 4.dp,
                                     ),
                                 )
                             }
                         }
-                        QueueDragHandle(
+                        DragHandle(
                             lifted = isDraggedRow,
                             onPressedChange = { pressed ->
                                 if (pressed) {
@@ -1600,7 +1600,7 @@ private fun QueueEditButton(
 ) {
     Box(
         modifier = Modifier
-            .size(32.dp, 48.dp)
+            .trackActionSlot()
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
@@ -1616,57 +1616,4 @@ private fun QueueEditButton(
     }
 }
 
-/** Drag handle for queue reorder (spec UI-07). */
-@Composable
-private fun QueueDragHandle(
-    lifted: Boolean,
-    onPressedChange: (Boolean) -> Unit,
-    onDrag: (Float, Float) -> Unit,
-    onDragEnd: () -> Unit,
-) {
-    var totalDrag by remember { mutableFloatStateOf(0f) }
-    var handleRootY by remember { mutableFloatStateOf(0f) }
-    var startPointerRootY by remember { mutableFloatStateOf(0f) }
-    val currentOnDrag by rememberUpdatedState(onDrag)
-    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
-    val dragLabel = stringResource(R.string.a11y_drag_handle)
-    Text(
-        text = "≡",
-        style = MaterialTheme.typography.titleLarge,
-        color = if (lifted) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        modifier = Modifier
-            .onGloballyPositioned { coordinates ->
-                handleRootY = coordinates.positionInRoot().y
-            }
-            .dragHandlePress(onPressedChange)
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragStart = { offset ->
-                        totalDrag = 0f
-                        startPointerRootY = handleRootY + offset.y
-                    },
-                    onDragEnd = {
-                        totalDrag = 0f
-                        currentOnDragEnd()
-                    },
-                    onDragCancel = {
-                        totalDrag = 0f
-                        currentOnDragEnd()
-                    },
-                ) { change, dragAmount ->
-                    change.consume()
-                    totalDrag += dragAmount
-                    currentOnDrag(
-                        totalDrag,
-                        startPointerRootY + totalDrag,
-                    )
-                }
-            }
-            .semantics { contentDescription = dragLabel }
-            .padding(horizontal = 4.dp, vertical = 12.dp),
-    )
-}
+

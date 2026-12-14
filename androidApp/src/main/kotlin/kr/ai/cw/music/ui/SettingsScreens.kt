@@ -723,7 +723,7 @@ private fun HomeSettings(
                             move(from, to)
                             from = -1
                             delta = 0f
-                        })
+                        }, modifier = Modifier.size(48.dp))
                     }
                     Switch(checked = entry.visible, onCheckedChange = { visible ->
                         onHomeSectionsChange(homeSections.map {

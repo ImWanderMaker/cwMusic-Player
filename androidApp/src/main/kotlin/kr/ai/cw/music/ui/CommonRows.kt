@@ -715,6 +715,10 @@ fun ArtistGridCell(artist: Artist, coverUrl: String?, onClick: () -> Unit) {
     }
 }
 
+// Shared by track lists and their trailing reorder/remove controls.
+internal fun Modifier.trackActionSlot() = size(width = 32.dp, height = 48.dp)
+internal val TrackTextStart = 60.dp // leading inset + cover + gap
+
 /**
  * Track row (spec UI-05 shape: title + duration, artist · album).
  * Long-press opens the same UI-11 menu as ⋮. In selection mode a
@@ -734,10 +738,7 @@ fun TrackRow(
     selectionMode: Boolean = false,
     selected: Boolean = false,
     onToggleSelect: (() -> Unit)? = null,
-    // Compact rows (queue) shrink padding and icon targets so
-    // the title column keeps real width next to extra row
-    // buttons (drag handle / remove).
-    compact: Boolean = false,
+    smallTitle: Boolean = false,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var showRating by remember { mutableStateOf(false) }
@@ -763,7 +764,7 @@ fun TrackRow(
                     }
                 },
             )
-            .padding(start = if (compact) 8.dp else 12.dp, end = if (compact) 0.dp else 12.dp, top = 7.dp, bottom = 7.dp),
+            .padding(start = 8.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selectionMode) {
@@ -786,17 +787,17 @@ fun TrackRow(
         CoverImage(
             coverUrl = coverUrl,
             label = track.album ?: track.title,
-            size = if (compact) 44.dp else 48.dp,
+            size = 44.dp,
         )
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(start = if (compact) 8.dp else 12.dp),
+                .padding(start = 8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = track.title,
-                    style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                    style = if (smallTitle) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                     color = if (isCurrent) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -846,23 +847,20 @@ fun TrackRow(
                     R.string.a11y_favorite_add
                 },
             )
-            Glyph(
-                mark = Mark.Heart, solid = starred,
-                color = if (starred) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+            Box(
+                modifier = Modifier.trackActionSlot().clickable {
+                    starred = !starred
+                    val action = onToggleStar ?: menuActions?.onToggleStar
+                    action?.invoke()
                 },
-                modifier = Modifier
-                    .clickable {
-                        starred = !starred
-                        val action = onToggleStar
-                            ?: menuActions?.onToggleStar
-                        action?.invoke()
-                    }
-                    .semantics { contentDescription = favoriteLabel }
-                    .padding(horizontal = if (compact) 5.dp else 13.dp, vertical = 13.dp),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Glyph(
+                    mark = Mark.Heart, label = favoriteLabel, solid = starred,
+                    color = if (starred) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         val saved = isDownloaded || menuActions?.isDownloaded == true
         val toggle = menuActions?.onToggleDownload
@@ -874,8 +872,7 @@ fun TrackRow(
                 else -> R.string.player_download_start
             })
             Box(Modifier.then(if (action != null) Modifier.clickable(onClick = action) else Modifier)
-                .size(width = if (compact) 32.dp else if (action != null) 48.dp else 26.dp,
-                    height = if (compact || action != null) 48.dp else 26.dp), contentAlignment = Alignment.Center) {
+                .trackActionSlot(), contentAlignment = Alignment.Center) {
                 if (saved) {
                     Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(38)),
                         contentAlignment = Alignment.Center) {
@@ -886,15 +883,12 @@ fun TrackRow(
         }
         if (!selectionMode && menuActions != null) {
             Box {
-                val menuLabel = stringResource(R.string.a11y_track_menu)
-                Glyph(
-                    mark = Mark.More,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .clickable { menuExpanded = true }
-                        .semantics { contentDescription = menuLabel }
-                        .padding(horizontal = if (compact) 3.dp else 12.dp, vertical = 12.dp),
-                )
+                Box(
+                    Modifier.trackActionSlot().clickable { menuExpanded = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Glyph(Mark.More, stringResource(R.string.a11y_track_menu), MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 TrackMenu(
                     actions = menuActions,
                     starred = starred,

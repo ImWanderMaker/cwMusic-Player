@@ -1716,17 +1716,14 @@ fun PlaylistDetailScreen(
     }
 }
 
-/**
- * Drag handle for playlist reorder (spec section 7). Vertical
- * drag distance is converted to whole-row steps using the
- * measured row height; the new order is committed on release.
- */
+/** Shared drag gesture for playlist, queue and home settings. */
 @Composable
 internal fun DragHandle(
     lifted: Boolean,
     onPressedChange: (Boolean) -> Unit,
     onDrag: (Float, Float) -> Unit,
     onDragEnd: () -> Unit,
+    modifier: Modifier = Modifier.trackActionSlot(),
 ) {
     var totalDrag by remember { mutableFloatStateOf(0f) }
     var handleRootY by remember { mutableFloatStateOf(0f) }
@@ -1734,15 +1731,9 @@ internal fun DragHandle(
     val currentOnDrag by rememberUpdatedState(onDrag)
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     val dragLabel = stringResource(R.string.a11y_drag_handle)
-    Text(
-        text = "≡",
-        style = MaterialTheme.typography.titleLarge,
-        color = if (lifted) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        modifier = Modifier
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
             .onGloballyPositioned { coordinates ->
                 handleRootY = coordinates.positionInRoot().y
             }
@@ -1770,9 +1761,14 @@ internal fun DragHandle(
                     )
                 }
             }
-            .semantics { contentDescription = dragLabel }
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-    )
+            .semantics { contentDescription = dragLabel },
+    ) {
+        Text(
+            text = "≡",
+            style = MaterialTheme.typography.titleLarge,
+            color = if (lifted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 /**
