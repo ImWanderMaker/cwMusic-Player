@@ -673,8 +673,8 @@ fun TvQrLoginScreen(
                         )
                         val plain = ConnectHpke.open(
                             privateKey = keyPair.privateKey,
-                            enc = claim.enc,
-                            ciphertext = claim.ciphertext,
+                            enc = claim.enc ?: throw ConnectException("PAIRING_PENDING", 202),
+                            ciphertext = claim.ciphertext ?: throw ConnectException("PAIRING_PENDING", 202),
                             info = "cwMusic-tv-v1".toByteArray(Charsets.UTF_8),
                             aad = (info.instanceId + "." +
                                 created.pairingId + "." + store.deviceId())
@@ -729,7 +729,7 @@ fun TvQrLoginScreen(
                         onLogin(account)
                         return@launch
                     } catch (e: ConnectException) {
-                        if (e.httpStatus == 202) continue
+                        if (e.http == 202) continue
                         errorCode = e.code
                         return@launch
                     }
