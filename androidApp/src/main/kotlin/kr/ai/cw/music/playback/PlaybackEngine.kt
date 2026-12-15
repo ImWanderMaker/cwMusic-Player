@@ -808,6 +808,13 @@ class PlaybackController(context: Context) {
         }
     }
 
+    /** 원격 명령으로 구간 반복을 직접 설정한다. */
+    fun setAbRepeat(startMs: Long, endMs: Long) {
+        abStartMs = startMs
+        abEndMs = endMs
+        sendAbRepeat(startMs, endMs)
+    }
+
     fun clearAbRepeat() {
         abStartMs = null
         abEndMs = null

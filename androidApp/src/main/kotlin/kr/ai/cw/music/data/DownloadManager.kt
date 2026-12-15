@@ -2209,7 +2209,7 @@ class SettingsStore(context: Context) {
         saveUserEqPresets(userEqPresets().filterNot { it.name == name })
     }
 
-    private fun saveUserEqPresets(list: List<UserEqPreset>) {
+    fun saveUserEqPresets(list: List<UserEqPreset>) {
         val array = JSONArray()
         list.forEach { preset ->
             val bands = JSONArray()
@@ -2595,6 +2595,13 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_DEVICE_NAME, value.trim()).apply()
         }
 
+    /** 공유 설정 동기화 켜짐 여부이다. 기본값은 켜짐이다. */
+    var settingsSyncEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SETTINGS_SYNC, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SETTINGS_SYNC, value).apply()
+        }
+
     /** Update notifications on/off (spec 9.7, default on). */
     var updateNotifyEnabled: Boolean
         get() = prefs.getBoolean(KEY_UPDATE_NOTIFY, true)
@@ -2724,6 +2731,7 @@ class SettingsStore(context: Context) {
         const val KEY_SERVER_FAILURE = "server_failure_policy"
         const val KEY_MULTI_MODE = "multi_device_mode"
         const val KEY_CONNECT_URL = "connect_server_url"
+        const val KEY_SETTINGS_SYNC = "settings_sync_enabled"
         const val KEY_DEVICE_NAME = "device_name"
         const val KEY_UPDATE_NOTIFY = "update_notify"
         const val KEY_TV_SCREENSAVER = "tv_screensaver"

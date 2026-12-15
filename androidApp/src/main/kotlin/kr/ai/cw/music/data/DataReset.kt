@@ -80,6 +80,8 @@ object DataReset {
         LibrarySyncStore(appContext).clearAll()
         PlaybackStateStore(appContext).clearAll()
         DiagnosticsLog.clear(appContext)
+        kr.ai.cw.music.connect.ConnectStore(appContext).clearAll()
+        kr.ai.cw.music.connect.ConnectManager.stop(clearSession = false)
         clearCaches(appContext)
     }
 }

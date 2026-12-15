@@ -61,14 +61,26 @@ internal const val CLIENT_NAME: String = "cwMusic"
  * The password itself is never sent and must never be logged.
  */
 internal fun authParameters(credentials: Credentials, salt: String): Map<String, String> =
-    linkedMapOf(
-        "u" to credentials.username,
-        "t" to md5Hex(credentials.password + salt),
-        "s" to salt,
-        "v" to SUBSONIC_API_VERSION,
-        "c" to CLIENT_NAME,
-        "f" to "json",
-    )
+    // TV 전용 키는 "apiKey:" 접두사로 저장하고 apiKey 인증만 쓴다.
+    // 이때 u, p, t, s, jwt를 섞지 않는다(Connect 명세 8.3.1).
+    if (credentials.password.startsWith("apiKey:")) {
+        linkedMapOf(
+            "u" to credentials.username,
+            "apiKey" to credentials.password.removePrefix("apiKey:"),
+            "v" to SUBSONIC_API_VERSION,
+            "c" to CLIENT_NAME,
+            "f" to "json",
+        )
+    } else {
+        linkedMapOf(
+            "u" to credentials.username,
+            "t" to md5Hex(credentials.password + salt),
+            "s" to salt,
+            "v" to SUBSONIC_API_VERSION,
+            "c" to CLIENT_NAME,
+            "f" to "json",
+        )
+    }
 
 /** Percent-encodes one query value (UTF-8, RFC 3986 unreserved kept). */
 internal fun urlEncode(value: String): String {

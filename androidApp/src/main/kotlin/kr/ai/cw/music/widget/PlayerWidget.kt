@@ -502,6 +502,29 @@ class WidgetControlReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        // 리모컨 모드에서는 위젯 명령을 출력 기기로 보낸다.
+        if (kr.ai.cw.music.connect.ConnectManager.state.value.status ==
+            kr.ai.cw.music.connect.ConnectStatus.REMOTE
+        ) {
+            val remote = kr.ai.cw.music.connect.ConnectManager
+                .state.value.playback
+            when (action) {
+                ACTION_TOGGLE -> kr.ai.cw.music.connect.ConnectManager
+                    .sendCommand(
+                        if (remote?.status == "playing") {
+                            "pause"
+                        } else {
+                            "play"
+                        },
+                        org.json.JSONObject(),
+                    )
+                ACTION_NEXT -> kr.ai.cw.music.connect.ConnectManager
+                    .sendCommand("next", org.json.JSONObject())
+                ACTION_PREVIOUS -> kr.ai.cw.music.connect.ConnectManager
+                    .sendCommand("previous", org.json.JSONObject())
+            }
+            return
+        }
         val pendingResult = goAsync()
         val appContext = context.applicationContext
         val token = SessionToken(

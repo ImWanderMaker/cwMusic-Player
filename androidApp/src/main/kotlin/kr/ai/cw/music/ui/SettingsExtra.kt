@@ -35,6 +35,13 @@ import kr.ai.cw.music.data.EndPolicy
 import kr.ai.cw.music.data.LibraryPrefs
 import kr.ai.cw.music.data.LibrarySyncStatus
 import kr.ai.cw.music.data.MultiDeviceMode
+import kr.ai.cw.music.data.SettingsStore
+import kr.ai.cw.music.connect.ConnectManager
+import kr.ai.cw.music.connect.ConnectStatus
+import kr.ai.cw.music.connect.DeviceManageSection
+import kr.ai.cw.music.connect.TvPairingApproveDialog
+import androidx.compose.material3.Button
+import org.json.JSONObject
 import kr.ai.cw.music.data.LibrarySyncStore
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.Dispatchers
@@ -262,6 +269,131 @@ fun MultiDeviceSettings(
                 text = stringResource(R.string.settings_multi_saved),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+
+        // 연동 상태와 등록 기기 관리, 설정 동기화, TV 승인이다.
+        val context = LocalContext.current
+        val settingsStore = remember { SettingsStore(context) }
+        var syncEnabled by remember {
+            mutableStateOf(settingsStore.settingsSyncEnabled)
+        }
+        var showTvApprove by remember { mutableStateOf(false) }
+        var scannedCode by remember { mutableStateOf("") }
+        val connectState = ConnectManager.state.value
+        LaunchedEffect(Unit) { ConnectManager.refreshDevices() }
+        SettingsSectionTitle(stringResource(R.string.connect_title))
+        Text(
+            text = stringResource(
+                when (connectState.status) {
+                    ConnectStatus.OUTPUT ->
+                        R.string.connect_status_output
+                    ConnectStatus.REMOTE ->
+                        R.string.connect_status_remote
+                    ConnectStatus.CONNECTED ->
+                        R.string.connect_status_connected
+                    ConnectStatus.CONNECTING ->
+                        R.string.connect_status_connecting
+                    ConnectStatus.REVOKED ->
+                        R.string.connect_status_revoked
+                    ConnectStatus.ERROR -> R.string.connect_status_error
+                    ConnectStatus.DISABLED ->
+                        R.string.connect_status_disabled
+                },
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        connectState.errorCode?.let { code ->
+            Text(
+                text = stringResource(R.string.connect_error_with_code, code),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+        ExtraToggleRow(
+            titleRes = R.string.connect_settings_sync_title,
+            noteRes = R.string.connect_settings_sync_note,
+            checked = syncEnabled,
+            onCheckedChange = { enabled ->
+                syncEnabled = enabled
+                settingsStore.settingsSyncEnabled = enabled
+                if (enabled) ConnectManager.pullSettings()
+            },
+        )
+        if (connectState.status != ConnectStatus.DISABLED) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                DeviceManageSection(
+                    devices = ConnectManager.registeredDevices.value,
+                    myDeviceId = ConnectManager.myDeviceId,
+                    onRename = { device, name ->
+                        ConnectManager.renameDevice(device.deviceId, name)
+                    },
+                    onLogout = { device ->
+                        ConnectManager.logoutDevice(device.deviceId)
+                    },
+                    onDelete = { device ->
+                        ConnectManager.deleteDevice(device.deviceId)
+                    },
+                    onLogoutOthers = { ConnectManager.logoutOthers() },
+                )
+            }
+            Row(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Button(onClick = {
+                    // QR 스캔으로 페어링 코드를 읽는다.
+                    try {
+                        val scanner = com.google.mlkit.vision.codescanner
+                            .GmsBarcodeScanning.getClient(context)
+                        scanner.startScan()
+                            .addOnSuccessListener { barcode ->
+                                val raw = barcode.rawValue ?: ""
+                                scannedCode = try {
+                                    JSONObject(raw).optString("pairingId")
+                                } catch (e: Exception) {
+                                    raw
+                                }
+                                showTvApprove = true
+                                if (scannedCode.isNotEmpty()) {
+                                    ConnectManager.lookupPairing(scannedCode)
+                                }
+                            }
+                            .addOnFailureListener {
+                                showTvApprove = true
+                            }
+                    } catch (e: Exception) {
+                        showTvApprove = true
+                    }
+                }) {
+                    Text(stringResource(R.string.connect_tv_scan_qr))
+                }
+                TextButton(onClick = { showTvApprove = true }) {
+                    Text(stringResource(R.string.connect_tv_pairing_title))
+                }
+            }
+        }
+        if (showTvApprove) {
+            TvPairingApproveDialog(
+                tvPairingSupported = connectState.tvPairingSupported,
+                pairing = ConnectManager.pairingInfo.value,
+                errorCode = connectState.errorCode,
+                initialCode = scannedCode,
+                onLookup = { code ->
+                    scannedCode = code
+                    ConnectManager.lookupPairing(
+                        try {
+                            JSONObject(code).optString("pairingId")
+                                .ifEmpty { code }
+                        } catch (e: Exception) {
+                            code
+                        },
+                    )
+                },
+                onApprove = { apiKey ->
+                    ConnectManager.approvePairing(apiKey)
+                },
+                onDeny = { ConnectManager.denyPairing() },
+                onClose = { showTvApprove = false },
             )
         }
     }

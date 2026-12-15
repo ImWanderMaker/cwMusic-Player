@@ -86,6 +86,9 @@ import kr.ai.cw.music.playback.ShuffleMode
 import kr.ai.cw.music.shared.model.Lyrics
 import kr.ai.cw.music.shared.model.Track
 import kr.ai.cw.music.shared.navidrome.NavidromeResult
+import kr.ai.cw.music.connect.ConnectManager
+import kr.ai.cw.music.connect.ConnectStatus
+import kr.ai.cw.music.connect.DevicePanelDialog
 
 /**
  * Full player (spec UI-01): rotating LP (10s/revolution,
@@ -242,14 +245,45 @@ fun FullPlayerScreen(
             modifier = modifier.verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // 기기 칩을 누르면 재생 기기 선택 패널이 열린다.
+            var showDevices by remember { mutableStateOf(false) }
+            val connectState = ConnectManager.state.value
+            if (showDevices) {
+                DevicePanelDialog(
+                    state = connectState,
+                    myDeviceId = ConnectManager.myDeviceId,
+                    onSelect = { device ->
+                        showDevices = false
+                        ConnectManager.transfer(device.deviceId)
+                    },
+                    onClose = { showDevices = false },
+                    onManage = { showDevices = false },
+                )
+            }
             Row(
                 Modifier.border(1.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                    .clickable(
+                        enabled = connectState.status !=
+                            ConnectStatus.DISABLED,
+                    ) { showDevices = true }
                     .padding(horizontal = 14.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Glyph(Mark.Volume, color = MaterialTheme.colorScheme.primary, size = 16.dp)
-                Text(stringResource(R.string.widget_this_device), Modifier.padding(start = 6.dp),
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = if (connectState.status ==
+                        ConnectStatus.DISABLED
+                    ) {
+                        stringResource(R.string.widget_this_device)
+                    } else {
+                        connectState.devices.firstOrNull {
+                            it.deviceId == connectState.outputId
+                        }?.name ?: stringResource(R.string.widget_this_device)
+                    },
+                    modifier = Modifier.padding(start = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

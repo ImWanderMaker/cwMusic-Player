@@ -120,6 +120,12 @@ import kr.ai.cw.music.shared.model.Track
 import kr.ai.cw.music.shared.model.UserRoles
 import kr.ai.cw.music.shared.navidrome.NavidromeResult
 import kr.ai.cw.music.shared.navidrome.createNavidromeClient
+import kr.ai.cw.music.connect.ConnectManager
+import kr.ai.cw.music.connect.ConnectSettingsConsent
+import kr.ai.cw.music.connect.ConnectStatus
+import kr.ai.cw.music.shared.model.ServerKind
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Bottom tabs in fixed spec order (UI-02). */
 private enum class Tab(@androidx.annotation.StringRes val labelRes: Int) {
@@ -531,7 +537,21 @@ private fun AppContent(
     }
 
     val currentAccount = account
+    var showTvQrLogin by remember { mutableStateOf(false) }
+    if (showTvQrLogin) {
+        TvQrLoginScreen(
+            onLogin = { saved ->
+                accountStore.save(saved)
+                showTvQrLogin = false
+                enterAccount(saved)
+            },
+            onCancel = { showTvQrLogin = false },
+        )
+        return
+    }
     if (currentAccount == null || addingAccount) {
+        Column(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.weight(1f)) {
         LoginScreen(
             client = client,
             onLoginSuccess = { server, credentials ->
@@ -545,6 +565,20 @@ private fun AppContent(
                 null
             },
         )
+        }
+        // TV에서는 QR 승인 로그인을 함께 제공한다.
+        if (context.packageManager.hasSystemFeature(
+                android.content.pm.PackageManager.FEATURE_LEANBACK,
+            )
+        ) {
+            TextButton(
+                onClick = { showTvQrLogin = true },
+                modifier = Modifier.padding(16.dp),
+            ) {
+                Text(stringResource(R.string.connect_tv_qr_login))
+            }
+        }
+        }
         return
     }
 
@@ -827,8 +861,39 @@ private fun AppContent(
     fun coverUrl(track: Track): String? =
         if (offlineMode) null else session.coverUrl(track.coverArtId)
 
+    // 공유 대기열 항목 식별자이다.
+    val connectEntryIds = remember(session) { ConnectEntryIds() }
+    val connectState = ConnectManager.state.value
+    val isRemote = connectState.status == ConnectStatus.REMOTE
+
     fun playTracks(tracks: List<Track>, startIndex: Int) {
         val selected = tracks.getOrNull(startIndex) ?: return
+        // 리모컨이면 출력 기기를 유지하고 대기열과 재생을 원격으로 보낸다.
+        if (isRemote) {
+            val ids = connectEntryIds.renew(tracks.size)
+            val items = JSONArray()
+            tracks.forEachIndexed { index, track ->
+                items.put(
+                    JSONObject()
+                        .put("entryId", ids[index])
+                        .put("songId", track.id)
+                        .put("source", "manual")
+                        .put("originalIndex", index),
+                )
+            }
+            ConnectManager.sendCommand(
+                "queue.replace",
+                JSONObject()
+                    .put("items", items)
+                    .put("entryId", ids[startIndex]),
+            )
+            ConnectManager.sendCommand(
+                "play",
+                JSONObject().put("entryId", ids[startIndex]),
+            )
+            miniPlayerDismissed = false
+            return
+        }
         networkKind = NetworkPolicy.currentKind(context)
         val localOnly = offlineMode || effectiveQualityKbps() == null
         if (localOnly && downloadManager.localUri(session.server, selected.id) == null) {
@@ -862,6 +927,26 @@ private fun AppContent(
             }
         }
         ensureNotificationPermission()
+        // 출력 기기이면 공유 대기열을 서버에 반영한다.
+        if (ConnectManager.isOutput) {
+            val ids = connectEntryIds.renew(tracks.size)
+            val items = JSONArray()
+            tracks.forEachIndexed { index, track ->
+                items.put(
+                    JSONObject()
+                        .put("entryId", ids[index])
+                        .put("songId", track.id)
+                        .put("source", "manual")
+                        .put("originalIndex", index),
+                )
+            }
+            ConnectManager.sendCommand(
+                "queue.replace",
+                JSONObject()
+                    .put("items", items)
+                    .put("entryId", ids[startIndex]),
+            )
+        }
         if (localOnly) {
             var start = 0
             val downloaded = tracks.filterIndexed { index, track ->
@@ -873,6 +958,339 @@ private fun AppContent(
         } else {
             playback.playQueue(tracks, startIndex, ::streamUrl, ::coverUrl)
         }
+    }
+
+    // ---- Connect 연동 ----
+    // 공유 설정을 서버 항목으로 만든다. 기기별 설정은 제외한다.
+    fun sharedSettingsJson(): JSONArray {
+        val changes = JSONArray()
+        fun put(key: String, value: Any) {
+            changes.put(
+                JSONObject()
+                    .put("key", key)
+                    .put("value", value)
+                    .put("changedAtMs", System.currentTimeMillis()),
+            )
+        }
+        put("theme", themeMode.name)
+        put(
+            "accentColor",
+            JSONObject()
+                .put("preset", accentPreset.name)
+                .put("customArgb", customAccentArgb),
+        )
+        put("autoSelect", autoSelectEnabled)
+        put("gaplessEnabled", gaplessEnabled)
+        put("endPolicy", endPolicy.name)
+        put("previousButton", previousAlways)
+        put("repeatDefault", repeatDefault)
+        put("shuffleDefault", shuffleDefault)
+        put(
+            "lyrics",
+            JSONObject()
+                .put("fontScale", lyricsFontScale.toDouble())
+                .put("syncOffsetMs", lyricsSyncOffsetMs),
+        )
+        put(
+            "homeLayout",
+            JSONArray().apply {
+                homeSections.forEach { section ->
+                    put(
+                        JSONObject()
+                            .put("id", section.section.name)
+                            .put("visible", section.visible),
+                    )
+                }
+            },
+        )
+        put(
+            "eqPresets",
+            JSONArray().apply {
+                userEqPresets.forEach { preset ->
+                    put(
+                        JSONObject()
+                            .put("name", preset.name)
+                            .put(
+                                "bands",
+                                JSONArray().apply {
+                                    preset.bandGainsDb.forEach {
+                                        put(it.toDouble())
+                                    }
+                                },
+                            )
+                            .put("preamp", preset.preampDb.toDouble()),
+                    )
+                }
+            },
+        )
+        return changes
+    }
+
+    // 서버 공유 설정을 이 기기에 적용한다.
+    fun applySharedSettings(items: JSONArray) {
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val key = item.optString("key")
+            when (key) {
+                "theme" -> try {
+                    val mode = ThemeMode.valueOf(item.optString("value"))
+                    onThemeModeChange(mode)
+                } catch (e: IllegalArgumentException) {
+                    // 모르는 값은 무시한다.
+                }
+                "accentColor" -> {
+                    val value = item.optJSONObject("value")
+                    if (value != null) {
+                        try {
+                            onAccentPresetChange(
+                                AccentPreset.valueOf(
+                                    value.optString("preset"),
+                                ),
+                            )
+                        } catch (e: IllegalArgumentException) {
+                            // 모르는 값은 무시한다.
+                        }
+                        onCustomAccentChange(
+                            value.optLong("customArgb", -1L),
+                        )
+                    }
+                }
+                "autoSelect" -> {
+                    autoSelectEnabled = item.optBoolean("value")
+                    settingsStore.autoSelectEnabled = autoSelectEnabled
+                }
+                "gaplessEnabled" -> {
+                    gaplessEnabled = item.optBoolean("value")
+                    settingsStore.gaplessEnabled = gaplessEnabled
+                }
+                "endPolicy" -> try {
+                    endPolicy = EndPolicy.valueOf(item.optString("value"))
+                    settingsStore.endPolicy = endPolicy
+                } catch (e: IllegalArgumentException) {
+                    // 모르는 값은 무시한다.
+                }
+                "previousButton" -> {
+                    previousAlways = item.optBoolean("value")
+                    settingsStore.previousAlways = previousAlways
+                }
+                "repeatDefault" -> {
+                    repeatDefault = item.optString("value")
+                    settingsStore.repeatDefault = repeatDefault
+                }
+                "shuffleDefault" -> {
+                    shuffleDefault = item.optString("value")
+                    settingsStore.shuffleDefault = shuffleDefault
+                }
+                "lyrics" -> {
+                    val value = item.optJSONObject("value")
+                    if (value != null) {
+                        lyricsFontScale =
+                            value.optDouble("fontScale", 1.0).toFloat()
+                        settingsStore.lyricsFontScale = lyricsFontScale
+                        lyricsSyncOffsetMs = value.optLong("syncOffsetMs")
+                        settingsStore.lyricsSyncOffsetMs =
+                            lyricsSyncOffsetMs
+                    }
+                }
+                "homeLayout" -> {
+                    val array = item.optJSONArray("value")
+                    if (array != null) {
+                        val known = homeSections.associateBy { it.section.name }
+                        val merged = mutableListOf<
+                            kr.ai.cw.music.data.HomeSectionConfig
+                            >()
+                        for (j in 0 until array.length()) {
+                            val obj = array.optJSONObject(j) ?: continue
+                            val section = known[obj.optString("id")]
+                                ?: continue
+                            merged += section.copy(
+                                visible = obj.optBoolean("visible", true),
+                            )
+                        }
+                        if (merged.isNotEmpty()) {
+                            homeSections = merged +
+                                homeSections.filter { old ->
+                                    merged.none { it.section == old.section }
+                                }
+                            settingsStore.homeSections = homeSections
+                        }
+                    }
+                }
+                "eqPresets" -> {
+                    val array = item.optJSONArray("value")
+                    if (array != null) {
+                        val presets = mutableListOf<UserEqPreset>()
+                        for (j in 0 until array.length()) {
+                            val obj = array.optJSONObject(j) ?: continue
+                            val bands = obj.optJSONArray("bands")
+                            presets += UserEqPreset(
+                                name = obj.optString("name"),
+                                bandGainsDb = List(10) { index ->
+                                    bands?.optDouble(index, 0.0)
+                                        ?.toFloat() ?: 0f
+                                },
+                                preampDb = obj.optDouble("preamp", 0.0)
+                                    .toFloat(),
+                            )
+                        }
+                        userEqPresets = presets
+                        settingsStore.saveUserEqPresets(presets)
+                    }
+                }
+            }
+        }
+    }
+
+    var settingsSyncEnabled by remember {
+        mutableStateOf(settingsStore.settingsSyncEnabled)
+    }
+    var askSettingsImport by remember { mutableStateOf(false) }
+    val connectHandler = remember(session) {
+        createConnectHandler(
+            session = session,
+            playback = playback,
+            entryIds = connectEntryIds,
+            scope = uiScope,
+            streamUrl = ::streamUrl,
+            coverUrl = ::coverUrl,
+            onApplySettings = { items ->
+                if (settingsStore.settingsSyncEnabled) {
+                    applySharedSettings(items)
+                }
+            },
+            onQueueChanged = { _, _ -> },
+        )
+    }
+    val resolvedConnectUrl = connectUrlFor(currentAccount, connectServerUrl)
+    LaunchedEffect(
+        session, multiMode, connectServerUrl, offlineMode, deviceName,
+    ) {
+        val url = resolvedConnectUrl
+        if (url == null || multiMode == MultiDeviceMode.INDEPENDENT ||
+            offlineMode
+        ) {
+            ConnectManager.stop(clearSession = false)
+        } else {
+            ConnectManager.start(
+                context = context,
+                account = currentAccount,
+                connectUrl = url,
+                deviceName = deviceName.ifBlank {
+                    Build.MODEL ?: ""
+                },
+                handler = connectHandler,
+            )
+        }
+    }
+    DisposableEffect(session) {
+        onDispose { ConnectManager.stop(clearSession = false) }
+    }
+    // 출력 기기이면 재생 상태를 보고한다. 곡 변경과 재생 상태 변경은 즉시,
+    // 그 밖에는 10초마다 보낸다.
+    LaunchedEffect(
+        connectState.status, playback.currentTrack?.id, playback.isPlaying,
+    ) {
+        if (!ConnectManager.isOutput) return@LaunchedEffect
+        ConnectManager.reportPlayback()
+        while (ConnectManager.isOutput) {
+            delay(10_000L)
+            ConnectManager.reportPlayback()
+        }
+    }
+    // 신규 기기 설정 가져오기 동의와 공유 설정 동기화이다.
+    LaunchedEffect(connectState.status, connectState.settingsRev) {
+        if (connectState.status != ConnectStatus.OUTPUT &&
+            connectState.status != ConnectStatus.REMOTE &&
+            connectState.status != ConnectStatus.CONNECTED
+        ) {
+            return@LaunchedEffect
+        }
+        if (!settingsSyncEnabled) return@LaunchedEffect
+        when (ConnectManager.settingsConsent()) {
+            ConnectSettingsConsent.UNKNOWN -> {
+                if (connectState.settingsRev > 0L) {
+                    askSettingsImport = true
+                } else {
+                    ConnectManager.setSettingsConsent(
+                        ConnectSettingsConsent.AGREED,
+                    )
+                    ConnectManager.pushSettings(sharedSettingsJson())
+                }
+            }
+            ConnectSettingsConsent.AGREED ->
+                ConnectManager.pullSettings()
+            ConnectSettingsConsent.DECLINED -> Unit
+        }
+    }
+    if (askSettingsImport) {
+        AlertDialog(
+            onDismissRequest = { askSettingsImport = false },
+            title = {
+                Text(stringResource(R.string.connect_settings_import_title))
+            },
+            text = {
+                Text(
+                    stringResource(R.string.connect_settings_import_message),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askSettingsImport = false
+                    ConnectManager.setSettingsConsent(
+                        ConnectSettingsConsent.AGREED,
+                    )
+                    ConnectManager.pullSettings()
+                }) {
+                    Text(stringResource(R.string.connect_settings_import_yes))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    askSettingsImport = false
+                    ConnectManager.setSettingsConsent(
+                        ConnectSettingsConsent.DECLINED,
+                    )
+                }) {
+                    Text(stringResource(R.string.connect_settings_import_no))
+                }
+            },
+        )
+    }
+    // 리모컨이면 위젯에 원격 재생 정보를 표시한다.
+    LaunchedEffect(connectState.status, connectState.playback) {
+        if (connectState.status == ConnectStatus.REMOTE) {
+            val remote = connectState.playback
+            kr.ai.cw.music.widget.PlayerWidgetState.publish(
+                context = context,
+                title = remote?.title,
+                artist = remote?.artist,
+                isPlaying = remote?.status == "playing",
+                album = remote?.album,
+                positionMs = remote?.positionMs ?: 0L,
+                durationMs = remote?.durationMs ?: 0L,
+            )
+        }
+    }
+    // 공유 설정이 바뀌면 서버로 보낸다.
+    LaunchedEffect(
+        themeMode, accentPreset, customAccentArgb, autoSelectEnabled,
+        gaplessEnabled, endPolicy, previousAlways, repeatDefault,
+        shuffleDefault, lyricsFontScale, lyricsSyncOffsetMs,
+        homeSections, userEqPresets, settingsSyncEnabled,
+    ) {
+        if (!settingsSyncEnabled) return@LaunchedEffect
+        if (ConnectManager.settingsConsent() !=
+            ConnectSettingsConsent.AGREED
+        ) {
+            return@LaunchedEffect
+        }
+        if (connectState.status == ConnectStatus.DISABLED ||
+            connectState.status == ConnectStatus.ERROR
+        ) {
+            return@LaunchedEffect
+        }
+        delay(500L)
+        ConnectManager.pushSettings(sharedSettingsJson())
     }
 
     // Quality or network change mid-playback (spec 3.1/7.6):
@@ -1574,6 +1992,15 @@ private fun AppContent(
         )
     }
     if (isTv) {
+        if (isRemote) {
+            RemotePlayerScreen(
+                session = session,
+                onBack = { },
+                onOpenQueue = { },
+                onManageDevices = { },
+            )
+            return
+        }
         TvScreen(
             session = session,
             playback = playback,
@@ -2350,6 +2777,13 @@ private fun AppContent(
     }
 
     if (showQueue) {
+        if (isRemote) {
+            RemoteQueueScreen(
+                session = session,
+                onBack = { showQueue = false },
+            )
+            return
+        }
         QueueScreen(
             session = session,
             onNotice = notifyUser,
@@ -2448,6 +2882,15 @@ private fun AppContent(
             }
         }
     if (showPlayer) {
+        if (isRemote) {
+            RemotePlayerScreen(
+                session = session,
+                onBack = { showPlayer = false },
+                onOpenQueue = { showQueue = true },
+                onManageDevices = { showSettings = true },
+            )
+            return
+        }
         fullPlayer(Modifier.fillMaxSize()) { showPlayer = false }
         return
     }
@@ -2941,6 +3384,92 @@ private fun MiniPlayer(
     onClose: () -> Unit,
     menuFor: (Track) -> TrackMenuActions,
 ) {
+    // 리모컨이면 원격 곡을 표시하고 명령을 출력 기기로 보낸다.
+    val connectState = ConnectManager.state.value
+    if (connectState.status == ConnectStatus.REMOTE) {
+        val remote = connectState.playback ?: return
+        val outputName = connectState.devices
+            .firstOrNull { it.deviceId == connectState.outputId }?.name ?: ""
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .clickable { onOpenPlayer() }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CoverImage(
+                    coverUrl = if (offlineMode) {
+                        null
+                    } else {
+                        session.coverUrl(remote.coverArtId)
+                    },
+                    label = remote.album ?: remote.title ?: "",
+                    size = 44.dp,
+                )
+                Column(
+                    modifier = Modifier.weight(1f).padding(start = 12.dp),
+                ) {
+                    Text(
+                        text = remote.title ?: "",
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.connect_remote_playing_on, outputName,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                DeckButton(
+                    Mark.Previous,
+                    stringResource(R.string.a11y_previous),
+                ) {
+                    ConnectManager.sendCommand("previous", JSONObject())
+                }
+                DeckButton(
+                    if (remote.status == "playing") {
+                        Mark.Pause
+                    } else {
+                        Mark.Play
+                    },
+                    stringResource(R.string.a11y_play),
+                    active = true,
+                ) {
+                    ConnectManager.sendCommand(
+                        if (remote.status == "playing") "pause" else "play",
+                        JSONObject(),
+                    )
+                }
+                DeckButton(
+                    Mark.Next,
+                    stringResource(R.string.a11y_next),
+                ) {
+                    ConnectManager.sendCommand("next", JSONObject())
+                }
+                DeckButton(
+                    Mark.Down,
+                    stringResource(R.string.a11y_close_mini_player),
+                    click = onClose,
+                )
+            }
+            val fraction = if (remote.durationMs > 0L) {
+                (remote.positionMs.toFloat() / remote.durationMs.toFloat())
+                    .coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+        }
+        return
+    }
     val track = playback.currentTrack ?: return
 
     LaunchedEffect(track.id, playback.isPlaying) {
