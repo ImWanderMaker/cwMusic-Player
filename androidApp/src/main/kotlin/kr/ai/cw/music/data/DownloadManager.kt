@@ -13,6 +13,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -149,6 +150,25 @@ class DownloadManager(context: Context) {
     private val appContext: Context = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gateMutex = Mutex()
+    private val moveMutex = Mutex()
+    // Snapshot writes must finish in submission order, including an empty queue.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val writer = Dispatchers.IO.limitedParallelism(1)
+
+    private fun writeSnapshot(file: File, array: JSONArray) {
+        val dir = requireNotNull(file.parentFile)
+        dir.mkdirs()
+        val temp = File.createTempFile("snapshot", ".tmp", dir)
+        try {
+            temp.outputStream().use {
+                it.write(array.toString().toByteArray(Charsets.UTF_8))
+                it.fd.sync()
+            }
+            check(temp.renameTo(file))
+        } finally {
+            temp.delete()
+        }
+    }
     private var runningTransfers = 0
 
     var downloads: List<DownloadedTrack> by mutableStateOf(emptyList())
@@ -912,7 +932,7 @@ class DownloadManager(context: Context) {
         val snapshot = jobs.values.map { job ->
             serverKey(job.server) to job.track
         }
-        scope.launch {
+        scope.launch(writer) {
             try {
                 val array = JSONArray()
                 snapshot.forEach { (serverKey, track) ->
@@ -954,9 +974,7 @@ class DownloadManager(context: Context) {
                             ),
                     )
                 }
-                val file = pendingFile()
-                file.parentFile?.mkdirs()
-                file.writeText(array.toString())
+                writeSnapshot(pendingFile(), array)
             } catch (e: Exception) {
                 // Restore is best effort; partial files remain.
             }
@@ -1426,9 +1444,22 @@ class DownloadManager(context: Context) {
                 dir.mkdirs()
                 val safeId = track.id
                     .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                val target = File(dir, "$safeId.$suffix")
-                if (target.exists()) target.delete()
-                source.copyTo(target, overwrite = true)
+                val target = File(dir, "$safeId.$suffix").let { preferred ->
+                    if (!preferred.exists()) preferred
+                    else File(dir, "$safeId-${java.util.UUID.randomUUID()}.$suffix")
+                }
+                val staging = File.createTempFile("copy-", ".tmp", dir)
+                try {
+                    source.inputStream().use { input ->
+                        staging.outputStream().use { output ->
+                            check(input.copyTo(output) == sizeBytes)
+                            output.fd.sync()
+                        }
+                    }
+                    check(staging.renameTo(target))
+                } finally {
+                    staging.delete()
+                }
                 DownloadedTrack(
                     serverKey = serverKey,
                     track = track,
@@ -1669,10 +1700,32 @@ class DownloadManager(context: Context) {
         server: MusicServer,
         target: DownloadLocation,
         safTreeUri: String?,
+    ): Pair<Int, Int> = moveMutex.withLock {
+        moveFiles(server, target, safTreeUri)
+    }
+
+    private suspend fun moveFiles(
+        server: MusicServer,
+        target: DownloadLocation,
+        safTreeUri: String?,
     ): Pair<Int, Int> = withContext(Dispatchers.IO) {
         var moved = 0
         var failed = 0
-        val entries = downloadsFor(server)
+        val entries = downloadsFor(server).filterNot { entry ->
+            val uri = entry.mediaStoreUri?.let { Uri.parse(it) }
+            when (target) {
+                DownloadLocation.APP_PRIVATE -> uri == null
+                DownloadLocation.SHARED_MUSIC -> uri?.authority == android.provider.MediaStore.AUTHORITY
+                DownloadLocation.CUSTOM_SAF -> uri != null && safTreeUri != null &&
+                    runCatching {
+                        val tree = Uri.parse(safTreeUri)
+                        uri.authority == tree.authority &&
+                            android.provider.DocumentsContract.getTreeDocumentId(uri) ==
+                            android.provider.DocumentsContract.getTreeDocumentId(tree)
+                    }.getOrDefault(false)
+            }
+        }
+        if (entries.isEmpty()) return@withContext 0 to 0
         // Free-space precheck for known volumes (spec 4.1).
         val totalBytes = entries.sumOf { it.sizeBytes }
         val free = when (target) {
@@ -1681,29 +1734,17 @@ class DownloadManager(context: Context) {
                 Environment.getExternalStorageDirectory().usableSpace
             DownloadLocation.CUSTOM_SAF -> -1L
         }
-        if (free in 1 until totalBytes) {
+        if (free >= 0L && free < totalBytes) {
             return@withContext 0 to entries.size
         }
         for (entry in entries) {
-            val alreadyThere = when (target) {
-                DownloadLocation.APP_PRIVATE ->
-                    entry.mediaStoreUri == null
-                DownloadLocation.SHARED_MUSIC ->
-                    entry.mediaStoreUri != null &&
-                        entry.relativePath?.startsWith(
-                            Environment.DIRECTORY_MUSIC,
-                        ) == true
-                DownloadLocation.CUSTOM_SAF ->
-                    entry.mediaStoreUri != null &&
-                        entry.relativePath?.startsWith(
-                            Environment.DIRECTORY_MUSIC,
-                        ) != true
+            var unregistered: DownloadedTrack? = null
+            val temp = try {
+                File.createTempFile("move-", ".tmp", appContext.cacheDir)
+            } catch (e: java.io.IOException) {
+                failed++
+                continue
             }
-            if (alreadyThere) continue
-            val temp = File(
-                appContext.cacheDir,
-                "move-${entry.serverKey}-${entry.track.id}.tmp",
-            )
             try {
                 temp.parentFile?.mkdirs()
                 copyEntryTo(entry, temp)
@@ -1723,28 +1764,45 @@ class DownloadManager(context: Context) {
                     location = target,
                     safTreeUri = safTreeUri,
                 ).copy(downloadedAtMs = entry.downloadedAtMs)
-                // Verified copy registered first; source deleted after.
-                withContext(Dispatchers.Main) {
-                    downloads = downloads.map {
-                        if (it.serverKey == entry.serverKey &&
-                            it.track.id == entry.track.id
-                        ) {
-                            newEntry
-                        } else {
-                            it
-                        }
+                unregistered = newEntry
+                // Verify the destination itself before committing the new index.
+                val input = newEntry.mediaStoreUri?.let {
+                    requireNotNull(appContext.contentResolver.openInputStream(Uri.parse(it)))
+                } ?: fileFor(newEntry).inputStream()
+                val destinationHash = input.use { digest(it) }
+                check(destinationHash.contentEquals(temp.inputStream().use { digest(it) }))
+                val committed = withContext(Dispatchers.Main) {
+                    check(entry in downloads)
+                    unregistered = null
+                    downloads = downloads.map { if (it == entry) newEntry else it }
+                    val saved = saveIndex().await()
+                    if (!saved) {
+                        downloads = downloads.map { if (it == newEntry) entry else it }
+                        saveIndex()
                     }
-                    saveIndex()
+                    saved && newEntry in downloads
                 }
-                deleteEntryFile(entry)
-                moved++
+                if (committed && deleteEntryFile(entry)) moved++ else failed++
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 failed++
             } finally {
+                unregistered?.let { deleteEntryFile(it) }
                 temp.delete()
             }
         }
         moved to failed
+    }
+
+    private fun digest(input: java.io.InputStream): ByteArray {
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+        val bytes = ByteArray(65536)
+        while (true) {
+            val count = input.read(bytes)
+            if (count < 0) return hash.digest()
+            hash.update(bytes, 0, count)
+        }
     }
 
     private fun copyEntryTo(entry: DownloadedTrack, target: File) {
@@ -1763,18 +1821,16 @@ class DownloadManager(context: Context) {
         }
     }
 
-    private fun deleteEntryFile(entry: DownloadedTrack) {
-        val uri = entry.mediaStoreUri
-        if (uri != null) {
-            try {
-                appContext.contentResolver.delete(Uri.parse(uri), null, null)
-            } catch (e: Exception) {
-                // Source remains as an unregistered file; the moved
-                // copy is already the registered one.
-            }
-        } else {
-            fileFor(entry).delete()
+    private fun deleteEntryFile(entry: DownloadedTrack): Boolean = try {
+        val uri = entry.mediaStoreUri?.let { Uri.parse(it) }
+        when {
+            uri == null -> fileFor(entry).delete()
+            android.provider.DocumentsContract.isDocumentUri(appContext, uri) ->
+                android.provider.DocumentsContract.deleteDocument(appContext.contentResolver, uri)
+            else -> appContext.contentResolver.delete(uri, null, null) > 0
         }
+    } catch (e: Exception) {
+        false
     }
 
     /** Deletes the file and its index entry (spec 4.1). */
@@ -1918,9 +1974,9 @@ class DownloadManager(context: Context) {
 
     private fun indexFile(): File = File(appContext.filesDir, "downloads/index.json")
 
-    private fun saveIndex() {
+    private fun saveIndex(): kotlinx.coroutines.Deferred<Boolean> {
         val snapshot = downloads
-        scope.launch {
+        return scope.async(writer) {
             try {
                 val array = JSONArray()
                 snapshot.forEach { entry ->
@@ -1951,12 +2007,10 @@ class DownloadManager(context: Context) {
                     obj.put("rgAlbumPeak", track.replayGainAlbumPeak ?: JSONObject.NULL)
                     array.put(obj)
                 }
-                val file = indexFile()
-                file.parentFile?.mkdirs()
-                file.writeText(array.toString())
+                writeSnapshot(indexFile(), array)
+                true
             } catch (e: Exception) {
-                // Index write failure: files stay, next launch may not
-                // list them. Surfaced as a limitation, not hidden data.
+                false
             }
         }
     }

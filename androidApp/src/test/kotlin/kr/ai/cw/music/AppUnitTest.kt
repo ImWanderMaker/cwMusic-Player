@@ -2,6 +2,8 @@ package kr.ai.cw.music
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import kr.ai.cw.music.playback.restoreUpcomingOrder
+import kr.ai.cw.music.data.refreshPixels
 import kr.ai.cw.music.data.coverKey
 import kr.ai.cw.music.data.needsCoverRefresh
 import kr.ai.cw.music.ui.upcomingAlbumIndexes
@@ -11,6 +13,20 @@ import kr.ai.cw.music.playback.streamRetryDelay
 import kr.ai.cw.music.data.toAppError
 
 class AppUnitTest {
+    @Test fun shuffleRestoreConsumesOnlyAvailableCopies() {
+        assertEquals(listOf("a", "b", "c"), restoreUpcomingOrder(
+            listOf("a", "a", "b", "c"), listOf("c", "b", "a")))
+        assertEquals(listOf("a", "b", "x", "a"), restoreUpcomingOrder(
+            listOf("a", "b"), listOf("b", "a", "x", "a")))
+        assertEquals(listOf("b", "b"), restoreUpcomingOrder(emptyList(), listOf("b", "b")))
+    }
+
+    @Test fun refreshNeverDowngradesCover() {
+        assertEquals(800, refreshPixels(300, 800))
+        assertEquals(800, refreshPixels(800, 300))
+        assertEquals(300, refreshPixels(300, null))
+    }
+
     @Test
     fun applicationIdIsStable() {
         // Guard against accidental applicationId changes; the spec fixes

@@ -582,7 +582,7 @@ class PlaybackController(context: Context) {
         isRestoredPaused = false
         when (shuffleMode) {
             ShuffleMode.OFF -> {
-                preShuffleOrder = queue.map { it.id }
+                preShuffleOrder = null
                 shuffleMode = ShuffleMode.NORMAL
                 shuffleEnabled = true
                 withController { player -> player.shuffleModeEnabled = true }
@@ -591,6 +591,7 @@ class PlaybackController(context: Context) {
                 shuffleMode = ShuffleMode.SMART
                 shuffleEnabled = true
                 val upcoming = queue.drop(currentIndex + 1)
+                preShuffleOrder = upcoming.map { it.id }
                 val ordered = kr.ai.cw.music.data.smartShuffleOrder(
                     upcoming = upcoming,
                     current = currentTrack,
@@ -608,8 +609,7 @@ class PlaybackController(context: Context) {
                 val original = preShuffleOrder.orEmpty()
                 preShuffleOrder = null
                 val upcomingIds = queue.drop(currentIndex + 1).map { it.id }
-                val restored = original.filter { it in upcomingIds } +
-                    upcomingIds.filter { it !in original }
+                val restored = restoreUpcomingOrder(original, upcomingIds)
                 reorderUpcoming(restored)
             }
         }
@@ -648,7 +648,7 @@ class PlaybackController(context: Context) {
         }
         val removed = queue[index]
         queue = queue.toMutableList().apply { removeAt(index) }
-        autoSelectedIds = autoSelectedIds - removed.id
+        if (queue.none { it.id == removed.id }) autoSelectedIds = autoSelectedIds - removed.id
         currentIndex = when {
             index < currentIndex -> currentIndex - 1
             index == currentIndex && currentIndex > queue.lastIndex ->
@@ -902,10 +902,15 @@ class PlaybackController(context: Context) {
         val kept = queue.filterIndexed { index, _ -> index !in indexes }
         val newIndex = when {
             kept.isEmpty() -> -1
-            removedCurrent -> currentIndex.coerceAtMost(kept.lastIndex)
+            removedCurrent -> (currentIndex - indexes.count { it < currentIndex }).coerceAtMost(kept.lastIndex)
             else -> currentIndex - indexes.count { it < currentIndex }
         }
+        if (kept.isEmpty()) {
+            stop()
+            return
+        }
         queue = kept
+        autoSelectedIds = autoSelectedIds.intersect(kept.mapTo(mutableSetOf()) { it.id })
         currentIndex = newIndex
         withController { player ->
             // Remove from the back so earlier indexes stay valid.
@@ -1124,4 +1129,23 @@ internal fun resolvedDurationMs(playerMs: Long, trackSeconds: Long?): Long = whe
     playerMs > 0L -> playerMs
     trackSeconds != null && trackSeconds in 1L..(Long.MAX_VALUE / 1000L) -> trackSeconds * 1000L
     else -> 0L
+}
+
+// Match one pending occurrence at a time. Surplus copies are new queue entries.
+internal fun restoreUpcomingOrder(original: List<String>, upcoming: List<String>): List<String> {
+    val remaining = upcoming.groupingBy { it }.eachCount().toMutableMap()
+    val result = ArrayList<String>(upcoming.size)
+    for (id in original) {
+        val count = remaining[id] ?: continue
+        if (count > 0) {
+            result.add(id)
+            remaining[id] = count - 1
+        }
+    }
+    val matched = result.groupingBy { it }.eachCount().toMutableMap()
+    for (id in upcoming) {
+        val count = matched[id] ?: 0
+        if (count > 0) matched[id] = count - 1 else result.add(id)
+    }
+    return result
 }

@@ -19,8 +19,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import kr.ai.cw.music.data.CoverCache
 
 /**
  * Publish actual cover bytes only on the session's current metadata.
@@ -107,7 +106,7 @@ internal class ArtworkPlayer(
         }
     }
 
-    private fun load(key: Cover): ByteArray? {
+    private suspend fun load(key: Cover): ByteArray? {
         key.local?.let { uri ->
             try {
                 val reader = MediaMetadataRetriever()
@@ -124,26 +123,13 @@ internal class ArtworkPlayer(
         }
         val uri = key.remote ?: return null
         return try {
-            if (SettingsStore(context).offlineMode) return null
-            val connection = URL(uri.toString()).openConnection() as HttpURLConnection
-            try {
-                connection.connectTimeout = 5000
-                connection.readTimeout = 5000
-                if (connection.responseCode != 200 || connection.contentLengthLong > MAX_BYTES) return null
-                val output = ByteArrayOutputStream()
-                connection.inputStream.use { input ->
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        if (output.size() + read > MAX_BYTES) return null
-                        output.write(buffer, 0, read)
-                    }
-                }
-                encode(output.toByteArray())
-            } finally {
-                connection.disconnect()
-            }
+            var file: java.io.File? = null
+            CoverCache.load(context, uri.toString(), SettingsStore(context).offlineMode) { file = it }
+            val local = file ?: return null
+            if (local.length() !in 1L..MAX_BYTES) return null
+            encode(local.readBytes())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
             // Leave the original Media3 metadata intact on failure.
             null

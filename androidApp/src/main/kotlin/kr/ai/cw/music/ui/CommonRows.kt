@@ -327,7 +327,9 @@ fun CoverImage(
                     .split('&').filterNot { it.startsWith("s=") || it.startsWith("t=") }.joinToString("&")
             }
             var file by remember(identity) { mutableStateOf<java.io.File?>(null) }
-            androidx.compose.runtime.LaunchedEffect(identity, offline) {
+            var broken by remember(identity) { mutableStateOf<java.io.File?>(null) }
+            androidx.compose.runtime.LaunchedEffect(identity, offline, broken) {
+                broken?.let { kr.ai.cw.music.data.CoverCache.discardBroken(coverUrl, it) }
                 kr.ai.cw.music.data.CoverCache.load(context, coverUrl, offline) { file = it }
             }
             val local = file ?: return@Box
@@ -336,6 +338,12 @@ fun CoverImage(
             }
             AsyncImage(
                 model = request,
+                onError = {
+                    if (file == local && broken == null) {
+                        file = null
+                        broken = local
+                    }
+                },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

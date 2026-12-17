@@ -7,6 +7,10 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.LinkedHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -33,6 +37,8 @@ internal fun coverKey(url: String): CoverKey? {
     return CoverKey(hex, parsed.queryParameter("size")?.toIntOrNull() ?: 300)
 }
 
+internal fun refreshPixels(requested: Int, cached: Int?) = maxOf(requested, cached ?: 0)
+
 internal fun needsCoverRefresh(age: Long, stored: Int, requested: Int, days: Int = 0) =
     stored < requested || (days > 0 && (age < 0 || age >= days * COVER_DAY))
 
@@ -46,6 +52,24 @@ internal object CoverCache {
     private var initialized = false
     private var used = 0L
     private var generation = 0L
+    private val retryAfter = LinkedHashMap<String, Long>()
+
+    @Synchronized private fun cooldown(id: String) {
+        retryAfter[id] = android.os.SystemClock.elapsedRealtime() + 60_000L
+        if (retryAfter.size > 512) retryAfter.remove(retryAfter.keys.first())
+    }
+
+    suspend fun discardBroken(url: String, file: File) = withContext(Dispatchers.IO) {
+        val key = coverKey(url) ?: return@withContext
+        synchronized(this@CoverCache) {
+            val entry = entries[key.id]
+            if (entry != null && entry.file == file) {
+                entries.remove(key.id)
+                used -= entry.bytes
+                file.delete()
+            }
+        }
+    }
     private fun dir(context: Context) = File(context.cacheDir, "cw-covers")
 
     private fun init(context: Context) {
@@ -101,6 +125,7 @@ internal object CoverCache {
 
     @Synchronized fun clear(context: Context) {
         generation++
+        retryAfter.clear()
         dir(context).deleteRecursively()
         entries.clear()
         used = 0L
@@ -136,14 +161,23 @@ internal object CoverCache {
                 }
                 requests.withPermit {
                     if (SettingsStore(context).offlineMode ||
-                        synchronized(this@CoverCache) { epoch != generation }) return@withPermit
-                    try {
-                        fetch(context, key, url, epoch)?.let(show)
+                        synchronized(this@CoverCache) {
+                            epoch != generation || (retryAfter[key.id] ?: 0L) > android.os.SystemClock.elapsedRealtime()
+                        }) return@withPermit
+                    val pixels = refreshPixels(key.pixels, current?.pixels)
+                    val target = if (pixels == key.pixels) url else
+                        url.toHttpUrlOrNull()?.newBuilder()?.setQueryParameter("size", pixels.toString())
+                            ?.build()?.toString() ?: return@withPermit
+                    val result = try {
+                        fetch(context, key.copy(pixels = pixels), target, epoch)
                     } catch (_: IOException) {
-                        // Keep the previous cover on connection or storage errors.
+                        null
                     } catch (_: IllegalArgumentException) {
-                        // A malformed URL must not break browsing.
+                        null
                     }
+                    currentCoroutineContext().ensureActive()
+                    if (result != null) show(result)
+                    else synchronized(this@CoverCache) { if (epoch == generation) cooldown(key.id) }
                 }
             }
         }
@@ -154,7 +188,21 @@ internal object CoverCache {
     private suspend fun fetch(context: Context, key: CoverKey, url: String, epoch: Long): File? {
         currentCoroutineContext().ensureActive()
         val request = Request.Builder().url(url).build()
-        client.newCall(request).execute().use { response ->
+        val call = client.newCall(request)
+        return coroutineScope {
+            val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                try { awaitCancellation() } finally { call.cancel() }
+            }
+            try {
+                receive(context, key, epoch, call)
+            } finally {
+                watcher.cancel()
+            }
+        }
+    }
+
+    private suspend fun receive(context: Context, key: CoverKey, epoch: Long, call: okhttp3.Call): File? {
+        call.execute().use { response ->
             if (!response.isSuccessful) return null
             val body = response.body ?: return null
             val directory = dir(context).apply { mkdirs() }
