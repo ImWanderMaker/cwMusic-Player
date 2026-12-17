@@ -305,9 +305,8 @@ private fun AppContent(
     var networkKind by remember {
         mutableStateOf(NetworkPolicy.currentKind(context))
     }
-    // Start animation / initial sync (spec UI-18): shown only
-    // while initializing, never for a forced duration.
-    var initializing by remember { mutableStateOf(true) }
+    var minimumSplashElapsed by remember { mutableStateOf(false) }
+    var startupReady by remember { mutableStateOf(false) }
     var showSyncBanner by remember {
         mutableStateOf(!settingsStore.initialSyncDone)
     }
@@ -467,14 +466,11 @@ private fun AppContent(
         }
         onDispose { unregister() }
     }
-    // Start animation ends as soon as initialization does; the
-    // timeout only guards a service that never connects.
-    LaunchedEffect(playback.isConnected) {
-        if (playback.isConnected) initializing = false
-    }
     LaunchedEffect(Unit) {
-        delay(3_000L)
-        initializing = false
+        delay(1_500L)
+        minimumSplashElapsed = true
+        delay(1_500L)
+        startupReady = true
     }
     LaunchedEffect(tab) {
         settingsStore.lastTabName = tab.name
@@ -506,7 +502,10 @@ private fun AppContent(
                 ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
-    if (initializing) {
+    LaunchedEffect(playback.isConnected) {
+        if (playback.isConnected) startupReady = true
+    }
+    if (!minimumSplashElapsed || !startupReady) {
         SplashScreen()
         return
     }
@@ -2716,7 +2715,7 @@ private fun AppContent(
                         settingsStore.offlineMode = false
                         autoOfflineActive = false
                         serverFailurePolicy =
-                            ServerFailurePolicy.AUTO_OFFLINE
+                            ServerFailurePolicy.STOP
                         settingsStore.serverFailurePolicy =
                             serverFailurePolicy
                     }
@@ -2806,9 +2805,18 @@ private fun AppContent(
             onBack = { showQueue = false },
             onTrackMenu = { track ->
                 val actions = trackMenu(track)
-                if (actions.isDownloaded) {
-                    actions.copy(onToggleDownload = { confirmDeleteDownload = track })
-                } else actions
+                fun navigateFromQueue(go: () -> Unit) {
+                    showQueue = false
+                    showPlayer = false
+                    go()
+                }
+                actions.copy(
+                    onGoArtist = actions.onGoArtist?.let { go -> { navigateFromQueue(go) } },
+                    onGoAlbum = actions.onGoAlbum?.let { go -> { navigateFromQueue(go) } },
+                    onToggleDownload = if (actions.isDownloaded) {
+                        { confirmDeleteDownload = track }
+                    } else actions.onToggleDownload,
+                )
             },
         )
         return
@@ -2911,10 +2919,7 @@ private fun AppContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val accountHint = stringResource(R.string.top_account_hint)
-                Box(Modifier.padding(end = 10.dp).size(28.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
-                    contentAlignment = Alignment.Center) {
-                    Glyph(Mark.Record, color = MaterialTheme.colorScheme.background, size = 19.dp)
-                }
+                RecordLogo()
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -3299,7 +3304,7 @@ private fun AppContent(
 
 /**
  * Start animation (spec UI-18): rotating LP with the
- * cwMusic Player logo while initializing; no forced wait.
+ * cwMusic Player logo during startup.
  */
 @Composable
 private fun SplashScreen() {
@@ -3678,4 +3683,15 @@ private fun savePlaybackState(
             playbackSpeed = playback.playbackSpeed,
         ),
     )
+}
+
+@Composable
+internal fun RecordLogo() {
+    Box(
+        Modifier.padding(end = 10.dp).size(28.dp)
+            .background(MaterialTheme.colorScheme.primary, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Glyph(Mark.Record, color = MaterialTheme.colorScheme.background, size = 19.dp)
+    }
 }

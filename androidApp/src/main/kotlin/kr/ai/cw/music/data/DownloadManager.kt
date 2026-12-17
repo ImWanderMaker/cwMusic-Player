@@ -2550,17 +2550,17 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_SHUFFLE_DEFAULT, value).apply()
         }
 
-    /** Server-failure handling (spec 9.11, default auto-offline). */
+    /** Server-failure handling (spec 9.11, default stop). */
     var serverFailurePolicy: ServerFailurePolicy
         get() = try {
             ServerFailurePolicy.valueOf(
                 prefs.getString(
                     KEY_SERVER_FAILURE,
-                    ServerFailurePolicy.AUTO_OFFLINE.name,
-                ) ?: ServerFailurePolicy.AUTO_OFFLINE.name,
+                    ServerFailurePolicy.STOP.name,
+                ) ?: ServerFailurePolicy.STOP.name,
             )
         } catch (e: IllegalArgumentException) {
-            ServerFailurePolicy.AUTO_OFFLINE
+            ServerFailurePolicy.STOP
         }
         set(value) {
             prefs.edit().putString(KEY_SERVER_FAILURE, value.name).apply()

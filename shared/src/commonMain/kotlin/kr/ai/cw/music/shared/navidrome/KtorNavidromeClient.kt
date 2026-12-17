@@ -289,7 +289,8 @@ internal fun parseTrack(obj: JsonObject): Track? {
         },
         album = obj.str("album"),
         albumId = obj.str("albumId"),
-        durationSeconds = obj.long("duration"),
+        durationSeconds = obj.long("duration")
+            ?: obj.double("duration")?.takeIf { it.isFinite() && it > 0 }?.toLong(),
         trackNumber = obj.int("track"),
         discNumber = obj.int("discNumber"),
         suffix = obj.str("suffix"),

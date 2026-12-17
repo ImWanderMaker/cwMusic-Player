@@ -2,6 +2,7 @@ package kr.ai.cw.music
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import kr.ai.cw.music.playback.resolvedDurationMs
 import androidx.media3.common.PlaybackException
 import kr.ai.cw.music.playback.streamRetryDelay
 import kr.ai.cw.music.data.toAppError
@@ -389,5 +390,15 @@ class StreamRecoveryTest {
         val code = PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
         for (status in listOf(408, 429, 503)) assertEquals(1000L, streamRetryDelay(0, code, status))
         for (status in listOf(401, 403, 404)) assertEquals(null, streamRetryDelay(0, code, status))
+    }
+}
+
+class PlaybackDurationTest {
+    @Test fun useTrackLengthUntilPlayerKnowsExactDuration() {
+        assertEquals(212000L, resolvedDurationMs(0L, 212L))
+        assertEquals(212000L, resolvedDurationMs(androidx.media3.common.C.TIME_UNSET, 212L))
+        assertEquals(212435L, resolvedDurationMs(212435L, 212L))
+        assertEquals(0L, resolvedDurationMs(0L, null))
+        assertEquals(0L, resolvedDurationMs(0L, -1L))
     }
 }

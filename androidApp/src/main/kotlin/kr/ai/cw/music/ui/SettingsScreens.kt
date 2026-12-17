@@ -1285,7 +1285,7 @@ private fun OfflineSettings(
     showOfflineSection: Boolean = true,
     showDownloadSection: Boolean = true,
     serverFailurePolicy: ServerFailurePolicy =
-        ServerFailurePolicy.AUTO_OFFLINE,
+        ServerFailurePolicy.STOP,
     onServerFailureChange: (ServerFailurePolicy) -> Unit = {},
     downloadLocation: DownloadLocation,
     onDownloadLocationChange: (DownloadLocation) -> Unit,

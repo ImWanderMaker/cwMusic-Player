@@ -141,7 +141,10 @@ fun LoginScreen(
             PlayerBackButton(onCancel)
             Spacer(modifier = Modifier.height(8.dp))
         }
-        Text(text = stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RecordLogo()
+            Text(text = stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge)
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = stringResource(R.string.login_title_hint),

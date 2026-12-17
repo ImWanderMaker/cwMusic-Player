@@ -608,7 +608,7 @@ class PlaybackService : MediaLibraryService() {
             album = metadata?.albumTitle?.toString(),
             starred = track?.starred == true,
             positionMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L,
-            durationMs = player?.duration?.takeIf { it > 0L } ?: 0L,
+            durationMs = resolvedDurationMs(player?.duration ?: 0L, track?.durationSeconds),
             qualityLabel = quality,
             isLocal = isLocal,
         )
