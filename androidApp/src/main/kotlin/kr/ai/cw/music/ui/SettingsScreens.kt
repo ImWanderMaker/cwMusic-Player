@@ -190,6 +190,7 @@ private enum class SettingsCategory(
  */
 @Composable
 fun SettingsScreen(
+    downloadBytes: Long = 0L,
     accounts: List<SavedAccount>,
     activeAccount: SavedAccount,
     offlineMode: Boolean,
@@ -452,6 +453,7 @@ fun SettingsScreen(
                 onMoveExistingDownloads = onMoveExistingDownloads,
             )
             SettingsCategory.STORAGE -> StorageSettings(
+                downloadBytes = downloadBytes,
                 cacheEnabled = cacheEnabled,
                 onCacheEnabledChange = onCacheEnabledChange,
                 cacheLimitGb = cacheLimitGb,
@@ -1610,6 +1612,7 @@ private fun OfflineSettings(
  */
 @Composable
 private fun StorageSettings(
+    downloadBytes: Long,
     cacheEnabled: Boolean,
     onCacheEnabledChange: (Boolean) -> Unit,
     cacheLimitGb: Int,
@@ -1679,6 +1682,13 @@ private fun StorageSettings(
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "storage-summary") {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(stringResource(R.string.tab_downloads) + "  " + formatCacheBytes(downloadBytes))
+                Text(stringResource(R.string.settings_cache_title) + "  " + formatCacheBytes(usageBytes))
+                Text(stringResource(R.string.cover_title) + "  " + (coverBytes?.let(::formatCacheBytes) ?: "…"))
+            }
+        }
         item(key = "cache-title") {
             SettingsSectionTitle(stringResource(R.string.settings_cache_title))
         }

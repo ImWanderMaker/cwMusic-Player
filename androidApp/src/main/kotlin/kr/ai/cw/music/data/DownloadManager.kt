@@ -184,10 +184,10 @@ class DownloadManager(context: Context) {
         var allowOnce: Boolean,
     )
 
-    private val jobs = mutableMapOf<String, Job>()
-    private val pausedKeys = mutableSetOf<String>()
-    private val cancelledKeys = mutableSetOf<String>()
-    private val activeKeys = mutableSetOf<String>()
+    private val jobs: MutableMap<String, Job> = java.util.concurrent.ConcurrentHashMap()
+    private val pausedKeys: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val cancelledKeys: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val activeKeys: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     private class PausedException : Exception()
     private class CancelledException : Exception()
@@ -798,8 +798,7 @@ class DownloadManager(context: Context) {
     }
 
     private fun launchJob(key: String) {
-        if (key in activeKeys) return
-        activeKeys += key
+        if (!activeKeys.add(key)) return
         scope.launch {
             try {
                 runJob(key)
@@ -811,6 +810,7 @@ class DownloadManager(context: Context) {
 
     private suspend fun runJob(key: String) {
         val job = jobs[key] ?: return
+        var interruptions = 0
         val settings = SettingsStore(appContext)
         while (true) {
             if (key in cancelledKeys) {
@@ -853,7 +853,8 @@ class DownloadManager(context: Context) {
                 // Wi-Fi dropped mid-transfer (spec 4.2): wait for an
                 // allowed network, then resume from the partial.
                 setStateMain(key, DownloadState.WaitingNetwork(job.track))
-                delay(2_000L)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 setStateMain(
                     key,
@@ -867,6 +868,12 @@ class DownloadManager(context: Context) {
                 return
             } finally {
                 releaseGate()
+            }
+            // Only interrupted transfers reach this point. Other jobs may use the slot.
+            var remaining = networkRetryWait(interruptions++)
+            while (remaining > 0 && key !in pausedKeys && key !in cancelledKeys) {
+                delay(250L)
+                remaining -= 250L
             }
         }
     }
@@ -928,7 +935,7 @@ class DownloadManager(context: Context) {
      * process death/reboot (spec 4.2). Partial files resume via
      * Range when the job runs again.
      */
-    private fun savePending() {
+    @Synchronized private fun savePending() {
         val snapshot = jobs.values.map { job ->
             serverKey(job.server) to job.track
         }
@@ -1330,6 +1337,9 @@ class DownloadManager(context: Context) {
                 }
                 if (copied == 0L) {
                     throw IllegalStateException("빈 파일을 받았습니다.")
+                }
+                if (total > 0L && copied > total && (remaining > 0L || code == 206)) {
+                    throw IllegalStateException("다운로드 파일 크기가 올바르지 않습니다.")
                 }
                 if (total > 0L && copied < total) {
                     // Short read: keep the partial for resume.
@@ -2805,3 +2815,6 @@ class SettingsStore(context: Context) {
         const val KEY_TV_SCREENSAVER_MIN = "tv_screensaver_minutes"
     }
 }
+
+internal fun networkRetryWait(attempt: Int): Long =
+    (2_000L shl attempt.coerceIn(0, 4)).coerceAtMost(30_000L)

@@ -13,6 +13,11 @@ import kr.ai.cw.music.playback.streamRetryDelay
 import kr.ai.cw.music.data.toAppError
 
 class AppUnitTest {
+    @Test fun interruptedDownloadWaitIsBounded() {
+        assertEquals(listOf(2000L, 4000L, 8000L, 16000L, 30000L, 30000L),
+            (0..5).map { kr.ai.cw.music.data.networkRetryWait(it) })
+    }
+
     @Test fun shuffleRestoreConsumesOnlyAvailableCopies() {
         assertEquals(listOf("a", "b", "c"), restoreUpcomingOrder(
             listOf("a", "a", "b", "c"), listOf("c", "b", "a")))

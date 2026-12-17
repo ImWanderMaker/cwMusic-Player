@@ -255,6 +255,11 @@ private fun AppContent(
     val accountStore = remember { AccountStore(context) }
     val playbackStateStore = remember { PlaybackStateStore(context) }
     val downloadManager = remember { DownloadManager(context) }
+    LaunchedEffect(context.applicationContext) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            kr.ai.cw.music.data.CoverCache.usage(context.applicationContext)
+        }
+    }
     val client = remember { createNavidromeClient() }
     val playback = remember { PlaybackController(context) }
     DisposableEffect(client, playback) {
@@ -2368,6 +2373,9 @@ private fun AppContent(
             onDownloadLocationChange = { location ->
                 downloadLocation = location
                 settingsStore.downloadLocation = location
+            },
+            downloadBytes = remember(downloadManager.downloads) {
+                downloadManager.downloads.sumOf { it.sizeBytes.coerceAtLeast(0L) }
             },
             cacheEnabled = cacheEnabled,
             onCacheEnabledChange = { enabled ->

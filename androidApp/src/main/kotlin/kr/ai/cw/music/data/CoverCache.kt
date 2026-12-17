@@ -46,6 +46,14 @@ internal fun needsCoverRefresh(age: Long, stored: Int, requested: Int, days: Int
 internal object CoverCache {
     private data class Entry(val file: File, val pixels: Int, val fetched: Long, val bytes: Long)
     private val entries = LinkedHashMap<String, Entry>(128, .75f, true)
+    private val recent = java.util.concurrent.ConcurrentHashMap<String, File>()
+
+    // Compose may read this without disk I/O or waiting for the startup scan.
+    fun recentFile(url: String): File? {
+        if (recent.isEmpty()) return null
+        val key = coverKey(url) ?: return null
+        return recent[key.id]
+    }
     private val client by lazy { OkHttpClient.Builder().build() }
     private val locks = Array(64) { Mutex() }
     private val requests = Semaphore(4)
@@ -65,6 +73,7 @@ internal object CoverCache {
             val entry = entries[key.id]
             if (entry != null && entry.file == file) {
                 entries.remove(key.id)
+                recent.remove(key.id)
                 used -= entry.bytes
                 file.delete()
             }
@@ -95,6 +104,7 @@ internal object CoverCache {
             if (it.file != entry.file) it.file.delete()
         }
         used += entry.bytes
+        recent[id] = entry.file
     }
 
     private fun trim(context: Context) {
@@ -104,6 +114,7 @@ internal object CoverCache {
             val old = iterator.next()
             if (old.file.delete() || !old.file.exists()) {
                 iterator.remove()
+                recent.remove(old.file.name.substringBefore('_'))
                 used -= old.bytes
             }
         }
@@ -116,6 +127,7 @@ internal object CoverCache {
             val entry = iterator.next()
             if (!entry.file.exists()) {
                 used -= entry.bytes
+                recent.remove(entry.file.name.substringBefore('_'))
                 iterator.remove()
             }
         }
@@ -128,6 +140,7 @@ internal object CoverCache {
         retryAfter.clear()
         dir(context).deleteRecursively()
         entries.clear()
+        recent.clear()
         used = 0L
         initialized = false
     }
@@ -137,6 +150,7 @@ internal object CoverCache {
         val entry = entries[key.id] ?: return null
         if (!entry.file.exists()) {
             entries.remove(key.id)
+            recent.remove(key.id)
             used -= entry.bytes
             return null
         }

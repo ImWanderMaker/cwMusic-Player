@@ -326,7 +326,9 @@ fun CoverImage(
                 coverUrl.substringBefore('?') + "?" + coverUrl.substringAfter('?', "")
                     .split('&').filterNot { it.startsWith("s=") || it.startsWith("t=") }.joinToString("&")
             }
-            var file by remember(identity) { mutableStateOf<java.io.File?>(null) }
+            var file by remember(identity) {
+                mutableStateOf(kr.ai.cw.music.data.CoverCache.recentFile(coverUrl))
+            }
             var broken by remember(identity) { mutableStateOf<java.io.File?>(null) }
             androidx.compose.runtime.LaunchedEffect(identity, offline, broken) {
                 broken?.let { kr.ai.cw.music.data.CoverCache.discardBroken(coverUrl, it) }
