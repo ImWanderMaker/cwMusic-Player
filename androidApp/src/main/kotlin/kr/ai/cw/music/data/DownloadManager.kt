@@ -2115,6 +2115,13 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_CACHE_ENABLED, value).apply()
         }
 
+    /** Zero keeps covers until eviction, regardless of age. */
+    var coverRefreshDays: Int
+        get() = prefs.getInt("cover_refresh_days", 0)
+        set(value) {
+            prefs.edit().putInt("cover_refresh_days", value).apply()
+        }
+
     var coverLimitMb: Int
         get() = prefs.getInt("cover_limit_mb", 1024).coerceIn(128, 4096)
         set(value) {

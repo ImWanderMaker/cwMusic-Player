@@ -2739,6 +2739,7 @@ private fun AppContent(
                         cacheLimitGb = 5
                         settingsStore.cacheLimitGb = 5
                         settingsStore.coverLimitMb = 1024
+                        settingsStore.coverRefreshDays = 0
                         uiScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                             kr.ai.cw.music.data.CoverCache.usage(context)
                         }

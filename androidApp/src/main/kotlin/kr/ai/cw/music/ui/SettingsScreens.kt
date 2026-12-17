@@ -1622,6 +1622,7 @@ private fun StorageSettings(
     val settings = remember(context) { kr.ai.cw.music.data.SettingsStore(context) }
     val covers = kr.ai.cw.music.data.CoverCache
     var limit by remember { mutableStateOf(settings.coverLimitMb) }
+    var refreshDays by remember { mutableStateOf(settings.coverRefreshDays) }
     var coverBytes by remember { mutableStateOf<Long?>(null) }
     var confirmCovers by remember { mutableStateOf(false) }
     LaunchedEffect(limit) {
@@ -1820,6 +1821,25 @@ private fun StorageSettings(
                     ) {
                         RadioButton(selected = limit == mb, onClick = null, modifier = Modifier.padding(12.dp))
                         Text(if (mb < 1024) "$mb MB" else "${mb / 1024} GB")
+                    }
+                }
+                Text(stringResource(R.string.cover_refresh_title),
+                    modifier = Modifier.padding(top = 16.dp),
+                    style = MaterialTheme.typography.titleMedium)
+                listOf(0, 1, 7, 30).forEach { days ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            settings.coverRefreshDays = days
+                            refreshDays = days
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = refreshDays == days, onClick = null, modifier = Modifier.padding(12.dp))
+                        Text(when (days) {
+                            0 -> stringResource(R.string.cover_refresh_unlimited)
+                            1 -> stringResource(R.string.cover_refresh_one_day)
+                            else -> stringResource(R.string.cover_refresh_days, days)
+                        })
                     }
                 }
                 TextButton(onClick = { confirmCovers = true }) {

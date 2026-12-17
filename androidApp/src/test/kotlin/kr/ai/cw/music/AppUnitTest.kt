@@ -420,7 +420,13 @@ class CoverPolicyTest {
     @Test fun reuseLargerImagesAndRefreshExpiredCovers() {
         assertEquals(false, needsCoverRefresh(100L, 800, 300))
         assertEquals(true, needsCoverRefresh(100L, 300, 800))
-        assertEquals(true, needsCoverRefresh(86_400_000L, 800, 800))
+        val day = 86_400_000L
+        assertEquals(false, needsCoverRefresh(365 * day, 800, 800))
+        assertEquals(false, needsCoverRefresh(-1L, 800, 800, 0))
+        for (days in listOf(1, 7, 30)) {
+            assertEquals(false, needsCoverRefresh(days * day - 1, 800, 800, days))
+            assertEquals(true, needsCoverRefresh(days * day, 800, 800, days))
+        }
     }
 
     @Test fun prefetchOnlyInScrollDirectionAndWithinList() {

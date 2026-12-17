@@ -880,4 +880,8 @@
     <string name="cover_note">Least recently used covers are removed first. Saved covers are available offline.</string>
     <string name="cover_clear">Clear cover cache</string>
     <string name="cover_confirm">Remove cached covers? Downloads and the streaming cache will be kept.</string>
+    <string name="cover_refresh_title">Cover refresh interval</string>
+    <string name="cover_refresh_unlimited">No time limit</string>
+    <string name="cover_refresh_one_day">1 day</string>
+    <string name="cover_refresh_days">%1$d days</string>
 </resources>

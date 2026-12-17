@@ -33,8 +33,8 @@ internal fun coverKey(url: String): CoverKey? {
     return CoverKey(hex, parsed.queryParameter("size")?.toIntOrNull() ?: 300)
 }
 
-internal fun needsCoverRefresh(age: Long, stored: Int, requested: Int) =
-    age < 0 || age >= COVER_DAY || stored < requested
+internal fun needsCoverRefresh(age: Long, stored: Int, requested: Int, days: Int = 0) =
+    stored < requested || (days > 0 && (age < 0 || age >= days * COVER_DAY))
 
 /** One image per server/account/cover. File name tracks freshness, mtime tracks LRU. */
 internal object CoverCache {
@@ -125,10 +125,12 @@ internal object CoverCache {
             val key = coverKey(url) ?: return@withContext
             val (epoch, cached) = synchronized(this@CoverCache) { generation to lookup(context, key) }
             cached?.let { show(it.file) }
-            if (offline || cached?.fresh(key) == true) return@withContext
+            if (offline) return@withContext
+            val days = SettingsStore(context).coverRefreshDays
+            if (cached?.fresh(key, days) == true) return@withContext
             locks[key.id.hashCode() and 63].withLock {
                 val current = synchronized(this@CoverCache) { lookup(context, key) }
-                if (current?.fresh(key) == true) {
+                if (current?.fresh(key, days) == true) {
                     if (current.file != cached?.file) show(current.file)
                     return@withLock
                 }
@@ -146,8 +148,8 @@ internal object CoverCache {
             }
         }
 
-    private fun Entry.fresh(key: CoverKey) =
-        !needsCoverRefresh(System.currentTimeMillis() - fetched, pixels, key.pixels)
+    private fun Entry.fresh(key: CoverKey, days: Int) =
+        !needsCoverRefresh(System.currentTimeMillis() - fetched, pixels, key.pixels, days)
 
     private suspend fun fetch(context: Context, key: CoverKey, url: String, epoch: Long): File? {
         currentCoroutineContext().ensureActive()
