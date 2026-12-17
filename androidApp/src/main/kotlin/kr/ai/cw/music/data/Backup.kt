@@ -94,6 +94,8 @@ object Backup {
                 .put("downloadLocation", settings.downloadLocation.name)
                 .put("cacheEnabled", settings.cacheEnabled)
                 .put("cacheLimitGb", settings.cacheLimitGb)
+                .put("coverLimitMb", settings.coverLimitMb)
+                .put("coverRefreshDays", settings.coverRefreshDays)
                 // Home configuration (spec 9.2) and the external
                 // lyrics opt-in choice; no lyrics content itself.
                 .put(
@@ -343,6 +345,13 @@ object Backup {
         }
         if (obj.has("cacheLimitGb")) {
             settings.cacheLimitGb = obj.optInt("cacheLimitGb")
+        }
+        // Older backups omit cover settings. Keep current values for unsupported options.
+        (obj.opt("coverLimitMb") as? Int)?.let { limit ->
+            if (limit in listOf(128, 256, 512, 1024, 2048, 4096)) settings.coverLimitMb = limit
+        }
+        (obj.opt("coverRefreshDays") as? Int)?.let { days ->
+            if (days in listOf(0, 1, 7, 30)) settings.coverRefreshDays = days
         }
         if (obj.has("homeSections")) {
             settings.homeSections =
