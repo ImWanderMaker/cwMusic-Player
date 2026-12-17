@@ -567,11 +567,7 @@ private fun TvNowPlaying(
             Box(Modifier.width(380.dp).aspectRatio(1f), contentAlignment = Alignment.Center) {
                 VinylSurface(Modifier.fillMaxSize())
                 CoverImage(
-                    coverUrl = if (offlineMode) {
-                        null
-                    } else {
-                        session.coverUrl(track.coverArtId, sizePx = 800)
-                    },
+                    coverUrl = session.coverUrl(track.coverArtId, sizePx = 800),
                     label = track.album ?: track.title,
                     size = 0.dp,
                     modifier = Modifier.fillMaxSize(.44f).clip(CircleShape).graphicsLayer { rotationZ = angle },

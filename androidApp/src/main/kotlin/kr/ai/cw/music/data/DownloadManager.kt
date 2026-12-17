@@ -2115,6 +2115,12 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_CACHE_ENABLED, value).apply()
         }
 
+    var coverLimitMb: Int
+        get() = prefs.getInt("cover_limit_mb", 1024).coerceIn(128, 4096)
+        set(value) {
+            prefs.edit().putInt("cover_limit_mb", value.coerceIn(128, 4096)).apply()
+        }
+
     /** Streaming cache cap in GB (spec 9.4, default 5). */
     var cacheLimitGb: Int
         get() = prefs.getInt(KEY_CACHE_LIMIT_GB, 5).coerceAtLeast(1)

@@ -2,6 +2,9 @@ package kr.ai.cw.music
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import kr.ai.cw.music.data.coverKey
+import kr.ai.cw.music.data.needsCoverRefresh
+import kr.ai.cw.music.ui.upcomingAlbumIndexes
 import kr.ai.cw.music.playback.resolvedDurationMs
 import androidx.media3.common.PlaybackException
 import kr.ai.cw.music.playback.streamRetryDelay
@@ -400,5 +403,29 @@ class PlaybackDurationTest {
         assertEquals(212435L, resolvedDurationMs(212435L, 212L))
         assertEquals(0L, resolvedDurationMs(0L, null))
         assertEquals(0L, resolvedDurationMs(0L, -1L))
+    }
+}
+
+class CoverPolicyTest {
+    @Test fun accountAndServerAreIsolatedButSaltAndSizeAreNot() {
+        val url = "https://music.example/rest/getCoverArt.view?id=abc&u=user"
+        val key = requireNotNull(coverKey("$url&size=300&s=one&t=a"))
+        assertEquals(key.id, coverKey("$url&size=800&s=two&t=b")?.id)
+        for (other in listOf(url.replace("user", "other"), url.replace("abc", "def"),
+            url.replace("music.example", "other.example"))) {
+            org.junit.Assert.assertNotEquals(key.id, coverKey(other)?.id)
+        }
+    }
+
+    @Test fun reuseLargerImagesAndRefreshExpiredCovers() {
+        assertEquals(false, needsCoverRefresh(100L, 800, 300))
+        assertEquals(true, needsCoverRefresh(100L, 300, 800))
+        assertEquals(true, needsCoverRefresh(86_400_000L, 800, 800))
+    }
+
+    @Test fun prefetchOnlyInScrollDirectionAndWithinList() {
+        assertEquals(listOf(5, 6), upcomingAlbumIndexes(2, 4, true, 7))
+        assertEquals(listOf(1, 0), upcomingAlbumIndexes(2, 4, false, 7))
+        assertEquals(emptyList<Int>(), upcomingAlbumIndexes(-1, -1, true, 7))
     }
 }

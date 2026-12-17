@@ -452,6 +452,17 @@ fun AlbumListView(
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
+    if (pref.grid) {
+        AlbumPrefetch(session, displayed, 300, gridState) {
+            val items = gridState.layoutInfo.visibleItemsInfo
+            Triple(items.firstOrNull()?.index ?: -1, items.lastOrNull()?.index ?: -1, !gridState.lastScrolledBackward)
+        }
+    } else {
+        AlbumPrefetch(session, displayed, 300, listState) {
+            val items = listState.layoutInfo.visibleItemsInfo
+            Triple(items.firstOrNull()?.index ?: -1, items.lastOrNull()?.index ?: -1, !listState.lastScrolledBackward)
+        }
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         header?.invoke()
         SortControls(

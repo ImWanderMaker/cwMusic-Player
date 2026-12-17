@@ -1619,6 +1619,37 @@ private fun StorageSettings(
     val scope = rememberCoroutineScope()
     var usageBytes by remember { mutableStateOf(StreamCache.usageBytes(context)) }
     var confirmClear by remember { mutableStateOf(false) }
+    val settings = remember(context) { kr.ai.cw.music.data.SettingsStore(context) }
+    val covers = kr.ai.cw.music.data.CoverCache
+    var limit by remember { mutableStateOf(settings.coverLimitMb) }
+    var coverBytes by remember { mutableStateOf<Long?>(null) }
+    var confirmCovers by remember { mutableStateOf(false) }
+    LaunchedEffect(limit) {
+        coverBytes = withContext(Dispatchers.IO) { covers.usage(context) }
+    }
+    if (confirmCovers) {
+        AlertDialog(
+            onDismissRequest = { confirmCovers = false },
+            title = { Text(stringResource(R.string.cover_clear)) },
+            text = { Text(stringResource(R.string.cover_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmCovers = false
+                    scope.launch {
+                        coverBytes = withContext(Dispatchers.IO) {
+                            covers.clear(context)
+                            covers.usage(context)
+                        }
+                    }
+                }) { Text(stringResource(R.string.settings_cache_clear_button)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCovers = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
 
     if (confirmClear) {
         AlertDialog(
@@ -1771,6 +1802,30 @@ private fun StorageSettings(
                 onClick = { confirmClear = true },
                 modifier = Modifier.padding(horizontal = 8.dp),
             ) { Text(stringResource(R.string.settings_cache_clear_label)) }
+        }
+        item(key = "covers") {
+            SettingsSectionTitle(stringResource(R.string.cover_title))
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Text(stringResource(R.string.cover_usage, coverBytes?.let(::formatCacheBytes) ?: "…"),
+                    style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.cover_note), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                listOf(128, 256, 512, 1024, 2048, 4096).forEach { mb ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            settings.coverLimitMb = mb
+                            limit = mb
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = limit == mb, onClick = null, modifier = Modifier.padding(12.dp))
+                        Text(if (mb < 1024) "$mb MB" else "${mb / 1024} GB")
+                    }
+                }
+                TextButton(onClick = { confirmCovers = true }) {
+                    Text(stringResource(R.string.cover_clear))
+                }
+            }
         }
     }
 }

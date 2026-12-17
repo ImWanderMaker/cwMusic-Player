@@ -18,6 +18,7 @@ object DataReset {
     fun clearCaches(context: Context) {
         val appContext = context.applicationContext
         StreamCache.clear(appContext)
+        CoverCache.clear(appContext)
         ExternalLyricsStore(appContext).clearCache()
         // Coil image cache lives under cacheDir; clear image-like
         // cache directories but never the download partials.

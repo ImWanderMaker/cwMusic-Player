@@ -541,7 +541,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeSection(
         }
     }
     item(key = "albums-$title") {
+        val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+        AlbumPrefetch(session, albums, 480, rowState) {
+            val items = rowState.layoutInfo.visibleItemsInfo
+            Triple(items.firstOrNull()?.index ?: -1, items.lastOrNull()?.index ?: -1, !rowState.lastScrolledBackward)
+        }
         LazyRow(
+            state = rowState,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
             modifier = Modifier.padding(bottom = 16.dp),

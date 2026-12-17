@@ -537,6 +537,11 @@ class PlaybackController(context: Context) {
         }
     }
 
+    fun nextTrackForCover(): Track? {
+        val player = controller ?: return null
+        return queue.getOrNull(player.nextMediaItemIndex)
+    }
+
     fun next() {
         withController { player ->
             if (player.hasNextMediaItem()) player.seekToNextMediaItem()
@@ -938,7 +943,8 @@ class PlaybackController(context: Context) {
 
     private fun refreshDuration() {
         val player = controller ?: return
-        durationMs = resolvedDurationMs(player.duration, currentTrack?.durationSeconds)
+        val duration = player.duration
+        durationMs = if (duration > 0L) duration else 0L
     }
 
     /**
@@ -1113,10 +1119,4 @@ internal object TrackExtras {
     const val KEY_SIZE_BYTES = "kr.ai.cw.music.SIZE_BYTES"
     const val KEY_SAMPLING_RATE = "kr.ai.cw.music.SAMPLING_RATE"
     const val KEY_BIT_DEPTH = "kr.ai.cw.music.BIT_DEPTH"
-}
-
-internal fun resolvedDurationMs(playerMs: Long, trackSeconds: Long?): Long = when {
-    playerMs > 0L -> playerMs
-    trackSeconds != null && trackSeconds in 1L..(Long.MAX_VALUE / 1000L) -> trackSeconds * 1000L
-    else -> 0L
 }

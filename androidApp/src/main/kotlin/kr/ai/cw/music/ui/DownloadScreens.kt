@@ -458,11 +458,7 @@ private fun CompletedList(
                     TrackRow(
                         track = entry.track,
                         isCurrent = entry.track.id == currentTrackId,
-                        coverUrl = if (offlineMode) {
-                            null
-                        } else {
-                            session.coverUrl(entry.track.coverArtId)
-                        },
+                        coverUrl = session.coverUrl(entry.track.coverArtId),
                         onClick = {
                             val flat = entries.map { it.track }
                             val index = flat.indexOfFirst {
@@ -673,7 +669,7 @@ fun OfflineLibraryScreen(
                     TrackRow(
                         track = track,
                         isCurrent = track.id == currentTrackId,
-                        coverUrl = null,
+                        coverUrl = session.coverUrl(track.coverArtId),
                         onClick = { onPlayTracks(tracks, index) },
                         isDownloaded = true,
                         menuActions = onTrackMenu(track),

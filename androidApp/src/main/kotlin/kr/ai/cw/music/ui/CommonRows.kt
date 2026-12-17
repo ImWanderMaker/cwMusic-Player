@@ -319,29 +319,20 @@ fun CoverImage(
             color = MaterialTheme.colorScheme.primary,
         )
         if (coverUrl != null) {
-            // Cover URLs carry a fresh auth salt/token on every
-            // generation, so the raw URL changes on each recomposition
-            // (e.g. the mini player refreshing position twice a
-            // second) and Coil would reload + flicker. Key the
-            // request by the URL with auth params stripped and keep
-            // the first request instance for that key.
-            val stableKey = remember(coverUrl) {
-                coverUrl.substringBefore('?') + "?" +
-                    coverUrl.substringAfter('?', "")
-                        .split('&')
-                        .filter {
-                            val name = it.substringBefore('=')
-                            name != "t" && name != "s"
-                        }
-                        .joinToString("&")
+            val offline = LocalCoverOffline.current
+            val context = LocalContext.current.applicationContext
+            // Salt and token change at every composition. Never use them as effect or disk keys.
+            val identity = remember(coverUrl) {
+                coverUrl.substringBefore('?') + "?" + coverUrl.substringAfter('?', "")
+                    .split('&').filterNot { it.startsWith("s=") || it.startsWith("t=") }.joinToString("&")
             }
-            val context = LocalContext.current
-            val request = remember(stableKey) {
-                ImageRequest.Builder(context)
-                    .data(coverUrl)
-                    .memoryCacheKey(stableKey)
-                    .diskCacheKey(stableKey)
-                    .build()
+            var file by remember(identity) { mutableStateOf<java.io.File?>(null) }
+            androidx.compose.runtime.LaunchedEffect(identity, offline) {
+                kr.ai.cw.music.data.CoverCache.load(context, coverUrl, offline) { file = it }
+            }
+            val local = file ?: return@Box
+            val request = remember(local) {
+                ImageRequest.Builder(context).data(local).build()
             }
             AsyncImage(
                 model = request,

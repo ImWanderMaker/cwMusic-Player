@@ -166,11 +166,7 @@ fun FullPlayerScreen(
         return
     }
 
-    val coverUrl = if (offlineMode) {
-        null
-    } else {
-        session.coverUrl(track.coverArtId, sizePx = 800)
-    }
+    val coverUrl = session.coverUrl(track.coverArtId, sizePx = 800)
 
     val lpAndLyrics: @Composable (Modifier) -> Unit = { modifier ->
         Box(
@@ -1526,11 +1522,7 @@ fun QueueScreen(
                             TrackRow(
                                 track = track,
                                 isCurrent = index == playback.currentIndex,
-                                coverUrl = if (offlineMode) {
-                                    null
-                                } else {
-                                    session.coverUrl(track.coverArtId)
-                                },
+                                coverUrl = session.coverUrl(track.coverArtId),
                                 onClick = { playback.jumpTo(index) },
                                 menuActions = onTrackMenu(track).copy(
                                     onSelect = {

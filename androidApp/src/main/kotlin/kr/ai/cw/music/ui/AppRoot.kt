@@ -197,34 +197,38 @@ fun AppRoot(openPlayerRequests: Int = 0) {
                     if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) event.retry()
                 }
             }
-            AppContent(
-                notifyUser = { message ->
-                    noticeScope.launch {
-                        notices.currentSnackbarData?.dismiss()
-                        notices.showSnackbar(message)
-                    }
-                },
-                settingsStore = settingsStore,
-                themeMode = themeMode,
-                onThemeModeChange = { mode ->
-                    themeMode = mode
-                    settingsStore.themeMode = mode
-                },
-                accentPreset = accentPreset,
-                onAccentPresetChange = { preset ->
-                    accentPreset = preset
-                    settingsStore.accentPreset = preset
-                    // Last applied wins (spec UI-17).
-                    customAccentArgb = -1L
-                    settingsStore.customAccentArgb = -1L
-                },
-                customAccentArgb = customAccentArgb,
-                onCustomAccentChange = { argb ->
-                    customAccentArgb = argb
-                    settingsStore.customAccentArgb = argb
-                },
-                openPlayerRequests = openPlayerRequests,
-            )
+            val offlineState = remember { mutableStateOf(settingsStore.offlineMode) }
+            androidx.compose.runtime.CompositionLocalProvider(LocalCoverOffline provides offlineState.value) {
+                AppContent(
+                    offlineState = offlineState,
+                    notifyUser = { message ->
+                        noticeScope.launch {
+                            notices.currentSnackbarData?.dismiss()
+                            notices.showSnackbar(message)
+                        }
+                    },
+                    settingsStore = settingsStore,
+                    themeMode = themeMode,
+                    onThemeModeChange = { mode ->
+                        themeMode = mode
+                        settingsStore.themeMode = mode
+                    },
+                    accentPreset = accentPreset,
+                    onAccentPresetChange = { preset ->
+                        accentPreset = preset
+                        settingsStore.accentPreset = preset
+                        // Last applied wins (spec UI-17).
+                        customAccentArgb = -1L
+                        settingsStore.customAccentArgb = -1L
+                    },
+                    customAccentArgb = customAccentArgb,
+                    onCustomAccentChange = { argb ->
+                        customAccentArgb = argb
+                        settingsStore.customAccentArgb = argb
+                    },
+                    openPlayerRequests = openPlayerRequests,
+                )
+            }
             SnackbarHost(
                 hostState = notices,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp),
@@ -236,6 +240,7 @@ fun AppRoot(openPlayerRequests: Int = 0) {
 
 @Composable
 private fun AppContent(
+    offlineState: androidx.compose.runtime.MutableState<Boolean>,
     notifyUser: (String) -> Unit,
     settingsStore: SettingsStore,
     themeMode: ThemeMode,
@@ -356,7 +361,7 @@ private fun AppContent(
     var showQueue by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     // Manual offline mode persists across relaunch (spec 4.3).
-    var offlineMode by remember { mutableStateOf(settingsStore.offlineMode) }
+    var offlineMode by offlineState
     var downloadLocation by remember {
         mutableStateOf(settingsStore.downloadLocation)
     }
@@ -864,6 +869,15 @@ private fun AppContent(
     val connectEntryIds = remember(session) { ConnectEntryIds() }
     val connectState = ConnectManager.state.value
     val isRemote = connectState.status == ConnectStatus.REMOTE
+    LaunchedEffect(session, offlineMode, isRemote, playback.queue, playback.currentIndex,
+        playback.shuffleMode, playback.repeatMode, playback.isPlaying) {
+        if (!offlineMode && !isRemote && playback.isPlaying) {
+            delay(500)
+            val next = playback.nextTrackForCover() ?: return@LaunchedEffect
+            val url = session.coverUrl(next.coverArtId, 800) ?: return@LaunchedEffect
+            kr.ai.cw.music.data.CoverCache.load(context.applicationContext, url, false)
+        }
+    }
 
     fun playTracks(tracks: List<Track>, startIndex: Int) {
         val selected = tracks.getOrNull(startIndex) ?: return
@@ -2724,6 +2738,10 @@ private fun AppContent(
                         settingsStore.cacheEnabled = true
                         cacheLimitGb = 5
                         settingsStore.cacheLimitGb = 5
+                        settingsStore.coverLimitMb = 1024
+                        uiScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            kr.ai.cw.music.data.CoverCache.usage(context)
+                        }
                     }
                     "THEME" -> {
                         onThemeModeChange(ThemeMode.BLACK)
@@ -3197,11 +3215,7 @@ private fun AppContent(
                                         ?: (track.durationSeconds
                                             ?.times(1000L) ?: 0L),
                                     sourceName = session.server.name,
-                                    coverUrl = if (offlineMode) {
-                                        null
-                                    } else {
-                                        session.coverUrl(track.coverArtId)
-                                    },
+                                    coverUrl = session.coverUrl(track.coverArtId),
                                     onPlay = {
                                         miniPlayerDismissed = false
                                         ensureNotificationPermission()
@@ -3404,11 +3418,7 @@ private fun MiniPlayer(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CoverImage(
-                    coverUrl = if (offlineMode) {
-                        null
-                    } else {
-                        session.coverUrl(remote.coverArtId)
-                    },
+                    coverUrl = session.coverUrl(remote.coverArtId),
                     label = remote.album ?: remote.title ?: "",
                     size = 44.dp,
                 )
@@ -3527,7 +3537,7 @@ private fun MiniPlayer(
             // call and this row recomposes on every position tick,
             // which made the cover reload and flicker.
             val miniCoverUrl = remember(track.id, track.coverArtId, offlineMode) {
-                if (offlineMode) null else session.coverUrl(track.coverArtId)
+                session.coverUrl(track.coverArtId)
             }
             CoverImage(
                 coverUrl = miniCoverUrl,
