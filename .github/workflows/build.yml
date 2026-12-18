@@ -51,7 +51,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager "emulator" "system-images;android-34;default;x86_64"
           echo no | avdmanager create avd -n startup -k "system-images;android-34;default;x86_64"
           if [[ -e /dev/kvm && ! -w /dev/kvm ]]; then
