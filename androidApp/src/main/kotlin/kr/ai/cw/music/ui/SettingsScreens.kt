@@ -1,5 +1,14 @@
 package kr.ai.cw.music.ui
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.LaunchedEffect
@@ -1726,36 +1735,10 @@ private fun StorageSettings(
         item(key = "cache-limit-title") {
             SettingsSectionTitle(stringResource(R.string.settings_cache_limit_title))
         }
-        items(listOf(1, 2, 5, 10, 20, 50), key = { "cache-limit-$it" }) { gb ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onCacheLimitGbChange(gb) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(
-                    selected = cacheLimitGb == gb,
-                    onClick = { onCacheLimitGbChange(gb) },
-                )
-                Text(
-                    text = if (gb == 5) {
-                        stringResource(
-                            R.string.settings_cache_limit_gb_default,
-                            gb,
-                        )
-                    } else {
-                        stringResource(R.string.settings_cache_limit_gb, gb)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
+        item(key = "cache-limits") {
+            CacheLimitOptions(cacheLimitGb, onCacheLimitGbChange)
         }
-        item(key = "cache-custom") {
-            var customText by remember {
-                mutableStateOf(cacheLimitGb.toString())
-            }
+        item(key = "cache-free") {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 val freeBytes = remember {
                     try {
@@ -1779,30 +1762,6 @@ private fun StorageSettings(
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-                SettingsSectionTitle(
-                    stringResource(R.string.settings_cache_custom_title),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = customText,
-                        onValueChange = { customText = it },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        onClick = {
-                            customText.toIntOrNull()
-                                ?.coerceIn(1, 500)
-                                ?.let(onCacheLimitGbChange)
-                        },
-                    ) {
-                        Text(
-                            stringResource(
-                                R.string.settings_cache_custom_apply,
-                            ),
                         )
                     }
                 }
@@ -1856,6 +1815,72 @@ private fun StorageSettings(
                 }
                 TextButton(onClick = { confirmCovers = true }) {
                     Text(stringResource(R.string.cover_clear))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CacheLimitOptions(limit: Int, onChange: (Int) -> Unit) {
+    val presets = remember { listOf(1, 2, 5, 10, 20, 50) }
+    var custom by rememberSaveable(limit) { mutableStateOf(limit !in presets) }
+    var draft by rememberSaveable(limit) {
+        mutableStateOf(if (limit in presets) "" else limit.toString())
+    }
+    val focus = LocalFocusManager.current
+    Column(Modifier.fillMaxWidth().selectableGroup()) {
+        for (gb in presets + listOf<Int?>(null)) {
+            val selected = if (gb == null) custom else !custom && gb == limit
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .selectable(selected = selected, role = Role.RadioButton) {
+                        custom = gb == null
+                        if (gb != null) {
+                            focus.clearFocus()
+                            onChange(gb)
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(12.dp))
+                Text(
+                    text = when (gb) {
+                        null -> stringResource(R.string.settings_cache_custom_title)
+                        5 -> stringResource(R.string.settings_cache_limit_gb_default, gb)
+                        else -> stringResource(R.string.settings_cache_limit_gb, gb)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+        if (custom) {
+            val value = draft.toIntOrNull()?.takeIf { it in 1..500 }
+            val applyLimit = {
+                if (value != null) {
+                    focus.clearFocus()
+                    custom = value !in presets
+                    onChange(value)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 72.dp, end = 16.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { if (it.all { ch -> ch in '0'..'9' }) draft = it },
+                    label = { Text("1–500 GB") },
+                    isError = draft.isNotEmpty() && value == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { applyLimit() }),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(enabled = value != null, onClick = applyLimit) {
+                    Text(stringResource(R.string.settings_cache_custom_apply))
                 }
             }
         }
