@@ -605,47 +605,10 @@ private fun AppContent(
     var userRoles by remember(session) {
         mutableStateOf<UserRoles?>(null)
     }
-    // Restore unfinished downloads after relaunch/reboot
-    // (spec 4.2); network policy still applies.
-    LaunchedEffect(session) {
-        if (!offlineMode) {
-            downloadManager.restorePending(session.server) { track ->
-                client.downloadUrl(
-                    session.server, session.credentials, track.id,
-                )
-            }
-        }
-    }
-    LaunchedEffect(session, offlineMode) {
-        if (offlineMode) return@LaunchedEffect
-        val result = client.getUserRoles(
-            session.server, session.credentials,
-        )
-        if (result is NavidromeResult.Success) {
-            userRoles = result.value
-        }
-    }
-    var auditTick by remember { mutableStateOf(0) }
-    LaunchedEffect(session, offlineMode, networkKind, downloadNetworkPolicy, userRoles, auditTick) {
-        if (!offlineMode && userRoles == null) delay(1500L)
-        val allowed = !offlineMode && userRoles?.downloadRole != false &&
-            NetworkPolicy.downloadAllowed(context, settingsStore, allowOnce = false)
-        downloadManager.auditDownloads(session.server, allowed) { track ->
-            client.downloadUrl(session.server, session.credentials, track.id)
-        }
-    }
-    LaunchedEffect(session, downloadManager.downloads, offlineMode, networkKind, downloadNetworkPolicy) {
-        delay(350L)
-        val scopeUrl = session.coverUrl("cwMusic-offline-covers") ?: return@LaunchedEffect
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val urls = downloadManager.downloadsFor(session.server)
-                .mapNotNull { it.track.coverArtId }.distinct().mapNotNull { session.coverUrl(it) }
-            kr.ai.cw.music.data.CoverCache.keepDownloads(context.applicationContext, scopeUrl, urls) {
-                !offlineMode && !settingsStore.offlineMode &&
-                    NetworkPolicy.downloadAllowed(context, settingsStore, allowOnce = false)
-            }
-        }
-    }
+    DownloadMaintenance(
+        session, downloadManager, settingsStore, offlineMode, networkKind,
+        downloadNetworkPolicy, userRoles,
+    ) { userRoles = it }
 
     // Library local sync (spec 9.5/9.13): stored data is shown
     // first, sync runs in the background on launch and on return
@@ -796,7 +759,6 @@ private fun AppContent(
                 _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 networkKind = NetworkPolicy.currentKind(context)
-                if (!firstResume) auditTick++
                 if (firstResume) {
                     firstResume = false
                 } else if (!offlineMode) {
@@ -3734,5 +3696,73 @@ internal fun RecordLogo() {
         contentAlignment = Alignment.Center,
     ) {
         Glyph(Mark.Record, color = MaterialTheme.colorScheme.background, size = 19.dp)
+    }
+}
+
+// Isolate download effects from the large playback and navigation composition.
+@Composable
+private fun DownloadMaintenance(
+    session: Session,
+    downloadManager: DownloadManager,
+    settingsStore: SettingsStore,
+    offlineMode: Boolean,
+    networkKind: NetworkKind,
+    downloadNetworkPolicy: DownloadNetworkPolicy,
+    userRoles: UserRoles?,
+    onRoles: (UserRoles) -> Unit,
+) {
+    val context = LocalContext.current
+    // Restore unfinished downloads after relaunch/reboot
+    // (spec 4.2); network policy still applies.
+    LaunchedEffect(session) {
+        if (!offlineMode) {
+            downloadManager.restorePending(session.server) { track ->
+                session.client.downloadUrl(
+                    session.server, session.credentials, track.id,
+                )
+            }
+        }
+    }
+    LaunchedEffect(session, offlineMode) {
+        if (offlineMode) return@LaunchedEffect
+        val result = session.client.getUserRoles(
+            session.server, session.credentials,
+        )
+        if (result is NavidromeResult.Success) {
+            onRoles(result.value)
+        }
+    }
+    var auditTick by remember(session) { mutableStateOf(0) }
+    DisposableEffect(context, session) {
+        val lifecycle = (context as? androidx.activity.ComponentActivity)?.lifecycle
+        var initial = true
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                if (!initial) auditTick++
+                initial = false
+            }
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
+    LaunchedEffect(session, offlineMode, networkKind, downloadNetworkPolicy, userRoles, auditTick) {
+        if (!offlineMode && userRoles == null) delay(1500L)
+        val allowed = !offlineMode && userRoles?.downloadRole != false &&
+            NetworkPolicy.downloadAllowed(context, settingsStore, allowOnce = false)
+        downloadManager.auditDownloads(session.server, allowed) { track ->
+            session.client.downloadUrl(session.server, session.credentials, track.id)
+        }
+    }
+    LaunchedEffect(session, downloadManager.downloads, offlineMode, networkKind, downloadNetworkPolicy) {
+        delay(350L)
+        val scopeUrl = session.coverUrl("cwMusic-offline-covers") ?: return@LaunchedEffect
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val urls = downloadManager.downloadsFor(session.server)
+                .mapNotNull { it.track.coverArtId }.distinct().mapNotNull { session.coverUrl(it) }
+            kr.ai.cw.music.data.CoverCache.keepDownloads(context.applicationContext, scopeUrl, urls) {
+                !offlineMode && !settingsStore.offlineMode &&
+                    NetworkPolicy.downloadAllowed(context, settingsStore, allowOnce = false)
+            }
+        }
     }
 }
