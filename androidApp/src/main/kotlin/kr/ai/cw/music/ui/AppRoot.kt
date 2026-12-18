@@ -2180,6 +2180,9 @@ private fun AppContent(
     }
 
     if (showSettings) {
+        // A separate composition keeps the settings callbacks and their argument
+        // registers out of AppContent's Android bytecode.
+        val settingsContent: @Composable () -> Unit = {
         SettingsScreen(
             accounts = accounts,
             activeAccount = currentAccount,
@@ -2783,6 +2786,8 @@ private fun AppContent(
             },
             onBack = { showSettings = false },
         )
+        }
+        settingsContent()
         return
     }
 
