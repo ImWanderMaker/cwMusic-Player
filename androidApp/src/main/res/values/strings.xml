@@ -881,7 +881,9 @@
     <string name="cover_usage">사용 중 %1$s · 최대 용량 선택</string>
     <string name="cover_note">오래 사용하지 않은 표지부터 삭제합니다. 저장된 표지는 오프라인에서도 볼 수 있습니다.</string>
     <string name="cover_clear">표지 캐시 삭제</string>
-    <string name="cover_confirm">저장된 표지를 삭제할까요? 다운로드한 음원과 스트리밍 캐시는 유지됩니다.</string>
+    <string name="queue_undo_edit">대기열 편집 실행 취소</string>
+    <string name="saved_cover_count">저장된 표지 %1$d개 · 다운로드 표지 포함</string>
+    <string name="cover_confirm">일반 표지 캐시를 삭제할까요? 다운로드한 음원과 해당 표지, 스트리밍 캐시는 유지됩니다.</string>
     <string name="cover_refresh_title">표지 갱신 주기</string>
     <string name="cover_refresh_unlimited">기간 제한 없음</string>
     <string name="cover_refresh_one_day">1일</string>

@@ -1817,6 +1817,8 @@ private fun StorageSettings(
         item(key = "covers") {
             SettingsSectionTitle(stringResource(R.string.cover_title))
             Column(Modifier.padding(horizontal = 16.dp)) {
+                Text(stringResource(R.string.saved_cover_count, covers.count),
+                    style = MaterialTheme.typography.bodyMedium)
                 Text(stringResource(R.string.cover_usage, coverBytes?.let(::formatCacheBytes) ?: "…"),
                     style = MaterialTheme.typography.bodyMedium)
                 Text(stringResource(R.string.cover_note), style = MaterialTheme.typography.bodySmall,

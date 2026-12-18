@@ -625,6 +625,27 @@ private fun AppContent(
             userRoles = result.value
         }
     }
+    var auditTick by remember { mutableStateOf(0) }
+    LaunchedEffect(session, offlineMode, networkKind, downloadNetworkPolicy, userRoles, auditTick) {
+        if (!offlineMode && userRoles == null) delay(1500L)
+        val allowed = !offlineMode && userRoles?.downloadRole != false &&
+            NetworkPolicy.downloadAllowed(context, settingsStore, allowOnce = false)
+        downloadManager.auditDownloads(session.server, allowed) { track ->
+            client.downloadUrl(session.server, session.credentials, track.id)
+        }
+    }
+    LaunchedEffect(session, downloadManager.downloads, offlineMode, networkKind, downloadNetworkPolicy) {
+        delay(350L)
+        val scopeUrl = session.coverUrl("cwMusic-offline-covers") ?: return@LaunchedEffect
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val urls = downloadManager.downloadsFor(session.server)
+                .mapNotNull { it.track.coverArtId }.distinct().mapNotNull { session.coverUrl(it) }
+            kr.ai.cw.music.data.CoverCache.keepDownloads(context.applicationContext, scopeUrl, urls) {
+                !offlineMode && !settingsStore.offlineMode &&
+                    NetworkPolicy.downloadAllowed(context, settingsStore, allowOnce = false)
+            }
+        }
+    }
 
     // Library local sync (spec 9.5/9.13): stored data is shown
     // first, sync runs in the background on launch and on return
@@ -775,6 +796,7 @@ private fun AppContent(
                 _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 networkKind = NetworkPolicy.currentKind(context)
+                if (!firstResume) auditTick++
                 if (firstResume) {
                     firstResume = false
                 } else if (!offlineMode) {

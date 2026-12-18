@@ -84,5 +84,6 @@ object DataReset {
         kr.ai.cw.music.connect.ConnectStore(appContext).clearAll()
         kr.ai.cw.music.connect.ConnectManager.stop(clearSession = false)
         clearCaches(appContext)
+        CoverCache.clear(appContext, includeDownloads = true)
     }
 }

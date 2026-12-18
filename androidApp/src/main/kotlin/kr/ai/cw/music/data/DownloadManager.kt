@@ -13,6 +13,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,8 @@ data class DownloadedTrack(
     val relativePath: String? = null,
     /** Server display name at download time, for path rebuilds. */
     val serverName: String = "",
+    val sha256: String? = null,
+    val checkedAtMs: Long = 0L,
 )
 
 /** Where manual downloads are stored (spec 4.1). */
@@ -182,6 +185,7 @@ class DownloadManager(context: Context) {
         val track: Track,
         val downloadUrl: (Track) -> String,
         var allowOnce: Boolean,
+        val repair: DownloadedTrack? = null,
     )
 
     private val jobs: MutableMap<String, Job> = java.util.concurrent.ConcurrentHashMap()
@@ -194,7 +198,8 @@ class DownloadManager(context: Context) {
     private class NetworkLostException : Exception()
 
     init {
-        downloads = loadIndex().filter { entry -> entryExists(entry) }
+        // Content providers may be temporarily inaccessible at launch.
+        downloads = loadIndex().filter { it.mediaStoreUri != null || fileFor(it).isFile }
     }
 
     /**
@@ -223,7 +228,7 @@ class DownloadManager(context: Context) {
                 true
             }
         }
-        return fileFor(entry).let { it.isFile && it.length() > 0L }
+        return fileFor(entry).isFile
     }
 
     /**
@@ -716,8 +721,95 @@ class DownloadManager(context: Context) {
     fun stateFor(server: MusicServer, trackId: String): DownloadState? =
         states[key(server, trackId)]
 
-    fun downloadsFor(server: MusicServer): List<DownloadedTrack> =
-        downloads.filter { it.serverKey == serverKey(server) }
+    fun downloadsFor(server: MusicServer): List<DownloadedTrack> {
+        val id = serverKey(server)
+        return downloads.filter { it.serverKey == id }
+    }
+
+    private fun openEntry(entry: DownloadedTrack): java.io.InputStream =
+        entry.mediaStoreUri?.let { uri ->
+            appContext.contentResolver.openInputStream(Uri.parse(uri))
+                ?: throw java.io.IOException("파일을 열 수 없습니다.")
+        } ?: fileFor(entry).inputStream()
+
+    private fun checksum(stream: java.io.InputStream) =
+        stream.use { digest(it) }.joinToString("") { "%02x".format(it) }
+
+    private val auditMutex = Mutex()
+
+    suspend fun auditDownloads(
+        server: MusicServer, mayRepair: Boolean, downloadUrl: (Track) -> String,
+    ) = auditMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val verified = mutableMapOf<DownloadedTrack, DownloadedTrack>()
+            val missing = mutableSetOf<DownloadedTrack>()
+            val broken = mutableListOf<DownloadedTrack>()
+            for (entry in downloadsFor(server)) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (jobs.containsKey("${entry.serverKey}:${entry.track.id}")) continue
+                val uri = entry.mediaStoreUri
+                try {
+                    val length = if (uri == null) {
+                        val file = fileFor(entry)
+                        if (!file.exists()) {
+                            missing.add(entry)
+                            continue
+                        }
+                        file.length()
+                    } else {
+                        val source = Uri.parse(uri)
+                        if (source.authority == android.provider.MediaStore.AUTHORITY) {
+                            val present = appContext.contentResolver.query(source,
+                                arrayOf(android.provider.MediaStore.MediaColumns._ID), null, null, null)
+                                ?.use { it.moveToFirst() }
+                            val permission = if (android.os.Build.VERSION.SDK_INT >= 33)
+                                "android.permission.READ_MEDIA_AUDIO" else "android.permission.READ_EXTERNAL_STORAGE"
+                            if (present == false && appContext.checkSelfPermission(permission) ==
+                                android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                                android.os.Environment.getExternalStorageState() ==
+                                android.os.Environment.MEDIA_MOUNTED) {
+                                missing.add(entry)
+                                continue
+                            }
+                        }
+                        appContext.contentResolver.openAssetFileDescriptor(source, "r")?.use { it.length }
+                            ?: continue
+                    }
+                    val wrongLength = length >= 0 && entry.sizeBytes > 0 && entry.sizeBytes != length
+                    if (!wrongLength && entry.sha256 != null && now - entry.checkedAtMs in 0L until 86_400_000L) continue
+                    val actual = checksum(openEntry(entry))
+                    if (wrongLength || (entry.sha256 != null && actual != entry.sha256)) {
+                        if (!isLocalOnlyTrack(entry.track.id)) broken.add(entry)
+                    } else if (length != 0L) {
+                        verified[entry] = entry.copy(sha256 = actual, checkedAtMs = now)
+                    }
+                } catch (_: java.io.IOException) {
+                    // Revoked/unmounted provider or a transient read error is not corruption.
+                } catch (_: SecurityException) {
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: RuntimeException) {
+                    // Some document providers signal disconnection with an unchecked exception.
+                }
+            }
+            withContext(Dispatchers.Main) {
+                if (verified.isNotEmpty() || missing.isNotEmpty()) {
+                    downloads = downloads.filterNot { it in missing }.map { verified[it] ?: it }
+                    saveIndex()
+                }
+                if (mayRepair && !SettingsStore(appContext).offlineMode) {
+                    for (entry in broken) {
+                        val id = key(server, entry.track.id)
+                        if (entry !in downloads || jobs.containsKey(id)) continue
+                        jobs[id] = Job(server, entry.track, downloadUrl, false, entry)
+                        setState(id, DownloadState.Queued(entry.track))
+                        launchJob(id)
+                    }
+                }
+            }
+        }
+    }
 
     /** Total bytes of completed downloads for one server. */
     fun totalBytes(server: MusicServer): Long =
@@ -813,6 +905,10 @@ class DownloadManager(context: Context) {
         var interruptions = 0
         val settings = SettingsStore(appContext)
         while (true) {
+            if (job.repair != null && (job.repair !in downloads || settings.offlineMode)) {
+                finishCancelled(key)
+                return
+            }
             if (key in cancelledKeys) {
                 finishCancelled(key)
                 return
@@ -936,7 +1032,7 @@ class DownloadManager(context: Context) {
      * Range when the job runs again.
      */
     @Synchronized private fun savePending() {
-        val snapshot = jobs.values.map { job ->
+        val snapshot = jobs.values.filter { it.repair == null }.map { job ->
             serverKey(job.server) to job.track
         }
         scope.launch(writer) {
@@ -1180,7 +1276,8 @@ class DownloadManager(context: Context) {
         val suffix = suffixOf(job.track)
         val safeId = job.track.id.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val dir = File(appContext.cacheDir, "downloads-partial")
-        return File(dir, "${serverKey(job.server)}-$safeId.$suffix.part")
+        val marker = if (job.repair == null) "" else "-repair"
+        return File(dir, "${serverKey(job.server)}-$safeId$marker.$suffix.part")
     }
 
     private fun suffixOf(track: Track): String =
@@ -1349,6 +1446,15 @@ class DownloadManager(context: Context) {
                 connection.disconnect()
             }
             val settings = SettingsStore(appContext)
+            val hash = checksum(partial.inputStream())
+            val original = job.repair
+            if (original != null) {
+                if (!validRepair(original.sizeBytes, original.sha256, copied, hash)) {
+                    partial.delete()
+                    throw java.io.IOException("재다운로드한 음원이 원본과 일치하지 않습니다.")
+                }
+                if (original !in downloads || settings.offlineMode || key in cancelledKeys) throw CancelledException()
+            }
             val entry = publish(
                 source = partial,
                 server = server,
@@ -1358,15 +1464,33 @@ class DownloadManager(context: Context) {
                 sizeBytes = copied,
                 location = settings.downloadLocation,
                 safTreeUri = settings.downloadSafTreeUri,
-            )
+            ).copy(sha256 = hash, checkedAtMs = System.currentTimeMillis())
             publishedUri = entry.mediaStoreUri?.let { Uri.parse(it) }
-            partial.delete()
-            withContext(Dispatchers.Main) {
+            if (original != null) {
+                val verified = try { checksum(openEntry(entry)) == hash } catch (_: Exception) { false }
+                if (!verified || original !in downloads || key in cancelledKeys) {
+                    publishedUri = null
+                    deleteEntryFile(entry)
+                    throw java.io.IOException("복구 파일을 확인하지 못했습니다.")
+                }
+            }
+            withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) {
+                if (original != null && original !in downloads) throw CancelledException()
                 downloads = (downloads.filterNot {
                     it.serverKey == serverKey && it.track.id == track.id
                 } + entry).sortedByDescending { it.downloadedAtMs }
+                publishedUri = null
+                if (!saveIndex().await()) {
+                    downloads = if (original != null) downloads.map { if (it == entry) original else it }
+                        else downloads - entry
+                    throw java.io.IOException("다운로드 목록 저장에 실패했습니다.")
+                }
                 states = states - key
-                saveIndex()
+            }
+            partial.delete()
+            // Never remove an external file that may have been edited by the user.
+            if (original != null && original.mediaStoreUri == null && entry in downloads) {
+                deleteEntryFile(original)
             }
         } catch (e: PausedException) {
             throw e
@@ -1773,7 +1897,7 @@ class DownloadManager(context: Context) {
                     sizeBytes = temp.length(),
                     location = target,
                     safTreeUri = safTreeUri,
-                ).copy(downloadedAtMs = entry.downloadedAtMs)
+                ).copy(downloadedAtMs = entry.downloadedAtMs, sha256 = entry.sha256, checkedAtMs = entry.checkedAtMs)
                 unregistered = newEntry
                 // Verify the destination itself before committing the new index.
                 val input = newEntry.mediaStoreUri?.let {
@@ -1995,6 +2119,8 @@ class DownloadManager(context: Context) {
                     obj.put("fileName", entry.fileName)
                     obj.put("sizeBytes", entry.sizeBytes)
                     obj.put("downloadedAtMs", entry.downloadedAtMs)
+                    obj.put("sha256", entry.sha256 ?: JSONObject.NULL)
+                    obj.put("checkedAtMs", entry.checkedAtMs)
                     obj.put("mediaStoreUri", entry.mediaStoreUri ?: JSONObject.NULL)
                     obj.put("relativePath", entry.relativePath ?: JSONObject.NULL)
                     obj.put("serverName", entry.serverName)
@@ -2039,6 +2165,8 @@ class DownloadManager(context: Context) {
                     fileName = obj.optString("fileName"),
                     sizeBytes = obj.optLong("sizeBytes"),
                     downloadedAtMs = obj.optLong("downloadedAtMs"),
+                    sha256 = optString("sha256"),
+                    checkedAtMs = obj.optLong("checkedAtMs"),
                     mediaStoreUri = optString("mediaStoreUri"),
                     relativePath = optString("relativePath"),
                     serverName = obj.optString("serverName"),
@@ -2818,3 +2946,7 @@ class SettingsStore(context: Context) {
 
 internal fun networkRetryWait(attempt: Int): Long =
     (2_000L shl attempt.coerceIn(0, 4)).coerceAtMost(30_000L)
+
+internal fun validRepair(expectedSize: Long, expectedHash: String?, actualSize: Long, actualHash: String) =
+    actualSize > 0 && (expectedSize <= 0 || expectedSize == actualSize) &&
+        (expectedHash == null || actualHash == expectedHash)

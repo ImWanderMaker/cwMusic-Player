@@ -619,22 +619,52 @@ class PlaybackController(context: Context) {
     private fun reorderUpcoming(targetIds: List<String>) {
         val start = currentIndex + 1
         if (start >= queue.size || targetIds.isEmpty()) return
-        val working = queue.toMutableList()
-        val moves = mutableListOf<Pair<Int, Int>>()
-        targetIds.forEachIndexed { offset, id ->
-            val from = (start + offset until working.size)
-                .firstOrNull { working[it].id == id }
-                ?: return@forEachIndexed
-            val to = start + offset
-            if (from != to) {
-                moves += from to to
-                working.add(to, working.removeAt(from))
-            }
-        }
-        if (moves.isEmpty()) return
-        queue = working
+        val pending = queue.drop(start)
+        val order = queuePermutation(pending.map { it.id }, targetIds)
+        if (order.indices.all { order[it] == it }) return
+        val before = queue
+        queue = before.take(start) + order.map { pending[it] }
         withController { player ->
-            moves.forEach { (from, to) -> player.moveMediaItem(from, to) }
+            if (player.mediaItemCount != before.size || player.currentMediaItemIndex != start - 1) {
+                syncFromPlayer()
+                return@withController
+            }
+            val items = order.map { player.getMediaItemAt(start + it) }
+            player.replaceMediaItems(start, before.size, items)
+        }
+    }
+
+    // Keep the original media items in memory only for the lifetime of the undo action.
+    internal fun captureQueue(): (() -> Unit)? {
+        val player = controller ?: return null
+        val index = player.currentMediaItemIndex
+        if (index !in queue.indices || player.mediaItemCount != queue.size) return null
+        val items = queue.indices.map { player.getMediaItemAt(it) }
+        val position = player.currentPosition.coerceAtLeast(0L)
+        val playing = player.playWhenReady
+        val selected = autoSelectedIds
+        val mode = shuffleMode
+        val order = preShuffleOrder
+        return undo@{
+            if (controller !== player) return@undo
+            val current = player.currentMediaItemIndex
+            val sameTrack = current in 0 until player.mediaItemCount &&
+                player.currentMediaItem?.mediaId == items[index].mediaId
+            if (sameTrack) {
+                // Leave the active media item and its decoder untouched.
+                player.replaceMediaItems(current + 1, player.mediaItemCount, items.drop(index + 1))
+                player.replaceMediaItems(0, current, items.take(index))
+            } else {
+                player.setMediaItems(items, index, position)
+                player.prepare()
+                player.playWhenReady = playing
+            }
+            player.shuffleModeEnabled = mode == ShuffleMode.NORMAL
+            shuffleMode = mode
+            shuffleEnabled = mode != ShuffleMode.OFF
+            preShuffleOrder = order
+            autoSelectedIds = selected
+            syncFromPlayer()
         }
     }
 
@@ -1147,5 +1177,19 @@ internal fun restoreUpcomingOrder(original: List<String>, upcoming: List<String>
         val count = matched[id] ?: 0
         if (count > 0) matched[id] = count - 1 else result.add(id)
     }
+    return result
+}
+
+internal fun queuePermutation(ids: List<String>, targets: List<String>): List<Int> {
+    val positions = HashMap<String, java.util.ArrayDeque<Int>>()
+    ids.forEachIndexed { i, id -> positions.getOrPut(id) { java.util.ArrayDeque() }.addLast(i) }
+    val taken = BooleanArray(ids.size)
+    val result = ArrayList<Int>(ids.size)
+    for (id in targets) {
+        val index = positions[id]?.pollFirst() ?: continue
+        taken[index] = true
+        result.add(index)
+    }
+    for (index in ids.indices) if (!taken[index]) result.add(index)
     return result
 }

@@ -1268,9 +1268,28 @@ fun QueueScreen(
     onTrackMenu: (kr.ai.cw.music.shared.model.Track) -> TrackMenuActions,
 ) {
     val context = LocalContext.current
+    var undo by remember(session, playback, offlineMode) { mutableStateOf<(() -> Unit)?>(null) }
+    var dragUndo by remember(session, playback, offlineMode) { mutableStateOf<(() -> Unit)?>(null) }
+    fun offerUndo(action: (() -> Unit)?) {
+        val expected = playback.queue.map { it.id }
+        undo = action?.let { restore ->
+            {
+                if (playback.queue.map { it.id } == expected) restore()
+                Unit
+            }
+        }
+    }
+    LaunchedEffect(undo) {
+        if (undo != null) {
+            delay(8000L)
+            undo = null
+        }
+    }
     fun removeEntry(index: Int) {
         if (index !in playback.queue.indices) return
+        val before = playback.captureQueue()
         playback.removeFromQueue(index)
+        offerUndo(before)
         onNotice(context.getString(R.string.notice_queue_removed, 1))
     }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -1336,6 +1355,16 @@ fun QueueScreen(
                 }
             }
         }
+        undo?.let { restore ->
+            TextButton(onClick = {
+                undo = null
+                selectedIndexes = emptySet()
+                selectionMode = false
+                restore()
+            }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.queue_undo_edit))
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1372,7 +1401,9 @@ fun QueueScreen(
                 onRemove = {
                     val valid = selectedIndexes.filterTo(mutableSetOf()) { it in playback.queue.indices }
                     if (valid.isNotEmpty()) {
+                        val before = playback.captureQueue()
                         playback.removeFromQueue(valid)
+                        offerUndo(before)
                         onNotice(context.getString(R.string.notice_queue_removed, valid.size))
                     }
                     selectedIndexes = emptySet()
@@ -1560,6 +1591,7 @@ fun QueueScreen(
                             lifted = isDraggedRow,
                             onPressedChange = { pressed ->
                                 if (pressed) {
+                                    dragUndo = playback.captureQueue()
                                     dragOrigin = index
                                     dragState.start(index, queueListState)
                                 } else if (!dragState.hasMoved) {
@@ -1580,8 +1612,10 @@ fun QueueScreen(
                             onDragEnd = {
                                 val destination = dragState.draggingIndex
                                 if (dragState.hasMoved && destination != null && destination != dragOrigin) {
+                                    offerUndo(dragUndo)
                                     onNotice(context.getString(R.string.notice_queue_order))
                                 }
+                                dragUndo = null
                                 dragState.end()
                             },
                         )
@@ -1604,7 +1638,9 @@ fun QueueScreen(
                 TextButton(
                     onClick = {
                         showClearConfirm = false
-                        playback.clearQueue()
+                    val before = playback.captureQueue()
+                    playback.clearQueue()
+                    offerUndo(before)
                         onNotice(context.getString(R.string.notice_queue_cleared))
                     },
                 ) { Text(stringResource(R.string.queue_clear)) }

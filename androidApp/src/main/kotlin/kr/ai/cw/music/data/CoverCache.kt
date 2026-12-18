@@ -44,7 +44,14 @@ internal fun needsCoverRefresh(age: Long, stored: Int, requested: Int, days: Int
 
 /** One image per server/account/cover. File name tracks freshness, mtime tracks LRU. */
 internal object CoverCache {
-    private data class Entry(val file: File, val pixels: Int, val fetched: Long, val bytes: Long)
+    private data class Entry(val file: File, val pixels: Int, val fetched: Long, val bytes: Long, val owner: String? = null) {
+        val cacheBytes get() = if (owner == null) bytes else 0L
+    }
+    private val owners = mutableMapOf<String, String>()
+    private var needsOrdering = true
+    private fun savedDir(context: Context) = File(context.noBackupFilesDir, "download-covers")
+    private val storedCount = androidx.compose.runtime.mutableStateOf(0)
+    val count get() = storedCount.value
     private val entries = LinkedHashMap<String, Entry>(128, .75f, true)
     private val recent = java.util.concurrent.ConcurrentHashMap<String, File>()
 
@@ -74,7 +81,8 @@ internal object CoverCache {
             if (entry != null && entry.file == file) {
                 entries.remove(key.id)
                 recent.remove(key.id)
-                used -= entry.bytes
+                used -= entry.cacheBytes
+                storedCount.value = entries.size
                 file.delete()
             }
         }
@@ -83,8 +91,11 @@ internal object CoverCache {
 
     private fun init(context: Context) {
         if (initialized) return
-        val files = dir(context).listFiles().orEmpty()
-        for ((file, _) in files.map { it to it.lastModified() }.sortedBy { it.second }) {
+        // Defer reading timestamps and sorting until an eviction is actually necessary.
+        val saved = savedDir(context)
+        val folders = saved.listFiles().orEmpty().filter { it.isDirectory } + dir(context)
+        for (folder in folders) for (file in folder.listFiles().orEmpty()) {
+            val owner = if (folder.parentFile == saved) folder.name else null
             val parts = file.name.split('_')
             val pixels = parts.getOrNull(1)?.toIntOrNull()
             val fetched = parts.getOrNull(2)?.toLongOrNull()
@@ -92,32 +103,50 @@ internal object CoverCache {
                 file.delete()
                 continue
             }
-            put(parts[0], Entry(file, pixels, fetched, file.length()))
+            if (owner != null) owners[parts[0]] = owner
+            if (owner == null && entries[parts[0]]?.owner != null) {
+                file.delete()
+                continue
+            }
+            val prior = entries[parts[0]]
+            if (prior != null && prior.fetched > fetched) file.delete()
+            else put(parts[0], Entry(file, pixels, fetched, file.length(), owner))
         }
         initialized = true
+        storedCount.value = entries.size
         trim(context)
     }
 
     private fun put(id: String, entry: Entry) {
         entries.put(id, entry)?.let {
-            used -= it.bytes
+            used -= it.cacheBytes
             if (it.file != entry.file) it.file.delete()
         }
-        used += entry.bytes
+        used += entry.cacheBytes
+        if (initialized) storedCount.value = entries.size
         recent[id] = entry.file
     }
 
     private fun trim(context: Context) {
         val limit = SettingsStore(context).coverLimitMb * 1024L * 1024L
+        if (used <= limit) return
+        if (needsOrdering) {
+            val sorted = entries.toList().map { it to it.second.file.lastModified() }.sortedBy { it.second }
+            entries.clear()
+            for ((pair, _) in sorted) entries[pair.first] = pair.second
+            needsOrdering = false
+        }
         val iterator = entries.values.iterator()
         while (used > limit && iterator.hasNext()) {
             val old = iterator.next()
+            if (old.owner != null) continue
             if (old.file.delete() || !old.file.exists()) {
                 iterator.remove()
                 recent.remove(old.file.name.substringBefore('_'))
                 used -= old.bytes
             }
         }
+        storedCount.value = entries.size
     }
 
     @Synchronized fun usage(context: Context): Long {
@@ -126,23 +155,31 @@ internal object CoverCache {
         while (iterator.hasNext()) {
             val entry = iterator.next()
             if (!entry.file.exists()) {
-                used -= entry.bytes
+                used -= entry.cacheBytes
                 recent.remove(entry.file.name.substringBefore('_'))
                 iterator.remove()
             }
         }
+        storedCount.value = entries.size
         trim(context)
         return used
     }
 
-    @Synchronized fun clear(context: Context) {
+    @Synchronized fun clear(context: Context, includeDownloads: Boolean = false) {
         generation++
         retryAfter.clear()
         dir(context).deleteRecursively()
+        if (includeDownloads) {
+            owners.clear()
+            savedDir(context).deleteRecursively()
+        }
         entries.clear()
         recent.clear()
         used = 0L
+        storedCount.value = 0
         initialized = false
+        needsOrdering = true
+        init(context)
     }
 
     private fun lookup(context: Context, key: CoverKey): Entry? {
@@ -151,13 +188,53 @@ internal object CoverCache {
         if (!entry.file.exists()) {
             entries.remove(key.id)
             recent.remove(key.id)
-            used -= entry.bytes
+            used -= entry.cacheBytes
+            storedCount.value = entries.size
             return null
         }
         val now = System.currentTimeMillis()
         if (now - entry.file.lastModified() > 60_000L) entry.file.setLastModified(now)
         return entry
     }
+
+    // Store one cover per album outside the disposable cache while a download references it.
+    suspend fun keepDownloads(context: Context, scopeUrl: String, urls: List<String>, canFetch: () -> Boolean) =
+        withContext(Dispatchers.IO) {
+            val owner = coverKey(scopeUrl)?.id ?: return@withContext
+            val wanted = urls.mapNotNull { url -> coverKey(url)?.id?.let { it to url } }.toMap()
+            val missing = synchronized(this@CoverCache) {
+                init(context)
+                for (id in owners.filterValues { it == owner }.keys - wanted.keys) {
+                    owners.remove(id)
+                    val entry = entries[id] ?: continue
+                    if (entry.owner == owner) {
+                        entries.remove(id)
+                        recent.remove(id)
+                        entry.file.delete()
+                    }
+                }
+                val folder = File(savedDir(context), owner)
+                if (wanted.isNotEmpty()) folder.mkdirs()
+                val absent = mutableListOf<String>()
+                for ((id, url) in wanted) {
+                    owners[id] = owner
+                    val old = entries[id]
+                    if (old == null || !old.file.exists()) {
+                        absent.add(url)
+                    } else if (old.owner == null) {
+                        val saved = File(folder, old.file.name)
+                        if (old.file.renameTo(saved)) put(id, old.copy(file = saved, owner = owner))
+                    }
+                }
+                storedCount.value = entries.size
+                absent
+            }
+            for (url in missing) {
+                currentCoroutineContext().ensureActive()
+                if (!canFetch()) break
+                load(context, url, false)
+            }
+        }
 
     suspend fun load(context: Context, url: String, offline: Boolean, show: (File) -> Unit = {}) =
         withContext(Dispatchers.IO) {
@@ -241,9 +318,11 @@ internal object CoverCache {
                 synchronized(this) {
                     if (generation != epoch) return null
                     val now = System.currentTimeMillis()
-                    val file = File(directory, "${key.id}_${key.pixels}_$now")
+                    val owner = owners[key.id]
+                    val folder = if (owner == null) directory else File(savedDir(context), owner).apply { mkdirs() }
+                    val file = File(folder, "${key.id}_${key.pixels}_$now")
                     if (!temp.renameTo(file)) return null
-                    put(key.id, Entry(file, key.pixels, now, file.length()))
+                    put(key.id, Entry(file, key.pixels, now, file.length(), owner))
                     trim(context)
                     return file
                 }

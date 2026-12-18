@@ -13,6 +13,21 @@ import kr.ai.cw.music.playback.streamRetryDelay
 import kr.ai.cw.music.data.toAppError
 
 class AppUnitTest {
+    @Test fun reorderIncludesEveryOccurrenceOnce() {
+        assertEquals(listOf(1, 0, 2, 3), kr.ai.cw.music.playback.queuePermutation(
+            listOf("a", "b", "a", "c"), listOf("b", "a", "a", "a", "missing")))
+        val ids = (0 until 10000).map { it.toString() }
+        assertEquals(ids.indices.reversed().toList(), kr.ai.cw.music.playback.queuePermutation(ids, ids.reversed()))
+    }
+
+    @Test fun repairRejectsDamagedOrChangedReplacement() {
+        assertEquals(false, kr.ai.cw.music.data.validRepair(100, "ok", 99, "ok"))
+        assertEquals(false, kr.ai.cw.music.data.validRepair(100, "ok", 100, "different"))
+        assertEquals(false, kr.ai.cw.music.data.validRepair(0, null, 0, "empty"))
+        assertEquals(true, kr.ai.cw.music.data.validRepair(100, null, 100, "first"))
+        assertEquals(true, kr.ai.cw.music.data.validRepair(100, "ok", 100, "ok"))
+    }
+
     @Test fun interruptedDownloadWaitIsBounded() {
         assertEquals(listOf(2000L, 4000L, 8000L, 16000L, 30000L, 30000L),
             (0..5).map { kr.ai.cw.music.data.networkRetryWait(it) })
