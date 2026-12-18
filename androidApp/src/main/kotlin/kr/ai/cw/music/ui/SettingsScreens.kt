@@ -5,6 +5,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -1831,12 +1832,24 @@ private fun CacheLimitOptions(limit: Int, onChange: (Int) -> Unit) {
     }
     val focus = LocalFocusManager.current
     val value = draft.toIntOrNull()?.takeIf { it in 1..500 }
-    val applyLimit = {
-        if (value != null) {
-            focus.clearFocus()
-            custom = value !in presets
-            onChange(value)
+    val requester = remember { androidx.compose.ui.focus.FocusRequester() }
+    var editing by remember { mutableStateOf(false) }
+    fun finishEditing() {
+        if (!editing) return
+        editing = false
+        if (!custom) return
+        val gb = draft.toIntOrNull()?.takeIf { it in 1..500 }
+        if (gb == null) {
+            custom = limit !in presets
+            draft = if (custom) limit.toString() else ""
+        } else {
+            custom = gb !in presets
+            draft = if (custom) gb.toString() else ""
+            if (gb != limit) onChange(gb)
         }
+    }
+    androidx.compose.runtime.DisposableEffect(limit) {
+        onDispose { finishEditing() }
     }
     Column(Modifier.fillMaxWidth().selectableGroup()) {
         for (gb in presets) {
@@ -1844,8 +1857,10 @@ private fun CacheLimitOptions(limit: Int, onChange: (Int) -> Unit) {
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .selectable(selected = selected, role = Role.RadioButton) {
-                        focus.clearFocus()
                         custom = false
+                        editing = false
+                        draft = ""
+                        focus.clearFocus()
                         onChange(gb)
                     }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1867,7 +1882,7 @@ private fun CacheLimitOptions(limit: Int, onChange: (Int) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                modifier = Modifier.selectable(selected = custom, role = Role.RadioButton) { custom = true },
+                modifier = Modifier.selectable(selected = custom, role = Role.RadioButton) { requester.requestFocus() },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RadioButton(selected = custom, onClick = null, modifier = Modifier.padding(12.dp))
@@ -1888,17 +1903,17 @@ private fun CacheLimitOptions(limit: Int, onChange: (Int) -> Unit) {
                 label = { Text("1–500 GB") },
                 isError = custom && draft.isNotEmpty() && value == null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { applyLimit() }),
+                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                 singleLine = true,
-                modifier = Modifier.weight(1f).onFocusChanged { if (it.isFocused) custom = true },
+                modifier = Modifier.weight(1f).focusRequester(requester).onFocusChanged {
+                    if (it.isFocused) {
+                        editing = true
+                        custom = true
+                    } else {
+                        finishEditing()
+                    }
+                },
             )
-            TextButton(
-                enabled = custom && value != null,
-                onClick = applyLimit,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
-            ) {
-                Text(stringResource(R.string.settings_cache_custom_apply))
-            }
         }
     }
 }
