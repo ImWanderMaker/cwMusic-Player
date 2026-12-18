@@ -767,7 +767,7 @@
     <string name="search_local_note">Found in info stored on this device.</string>
     <string name="settings_storage_free">Free storage: %1$s</string>
     <string name="settings_storage_low_warning">Less than 1 GB free. Clearing the automatic cache first is recommended.</string>
-    <string name="settings_cache_custom_title">Custom limit (GB)</string>
+    <string name="settings_cache_custom_title">Custom</string>
     <string name="settings_cache_custom_apply">Apply</string>
     <string name="account_delete_data_note">This account\'s local library, search history and playback state are deleted too. Downloaded files are kept.</string>
     <string name="sync_banner_progress">Syncing library… %1$d tracks</string>
